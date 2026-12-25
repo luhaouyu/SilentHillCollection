@@ -178,17 +178,15 @@ X86_FUNC(sub_000F2600) {
         WriteF32(kCamFovAddr, fov_deg * kDegToRad);
     }
 
-    // 2. Free Over-The-Shoulder TPP Camera — ONLY in Third-Person Otherworld stages!
-    //    Stage 0 = menus/loading, Stage 1 = Room 302 FPV, Stage 10 = Room 302 Nightmare FPV.
-    const bool allow_ots = (cfg.camera_mode == 1) && (paused == 0) &&
-                           (stage != 0 && stage != 1 && stage != 10) &&
-                           mem::IsCommitted(kHenryPosAddr) && mem::IsCommitted(kCamWorldMatAddr);
+    // 2. Free Over-The-Shoulder TPP Camera temporarily disabled on SH4 (native SH4 camera avoids
+    //    Otherworld movement-angle desync and room frustum culling glitches). Keep Room 302 FPV
+    //    touch-swipe steering the Xbox Right Stick smoothly!
+    const bool allow_ots = false;
+    (void)paused;
 
     if (!allow_ots) {
         g_ots.active = false;
-        // In Room 302 First-Person (stage 1 / 10) or Classic camera, let right-side touch swipe
-        // steer the Xbox Right Stick directly so the user can smoothly look around by swiping!
-        br::pad::SetSwipeToRightStick(stage == 1 || stage == 10 || cfg.camera_mode == 0);
+        br::pad::SetSwipeToRightStick(stage == 1 || stage == 10);
         __imp__sub_000F2600(ctx, base);
         return;
     }

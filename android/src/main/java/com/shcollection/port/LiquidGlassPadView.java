@@ -472,8 +472,10 @@ public class LiquidGlassPadView extends View {
             }
         }
 
-        // Free TPP camera swipe-to-look on open right screen space (when not touching any button)
-        if (settings != null && settings.cameraMode == 1 && camLookPointer == -1 && x >= getWidth() * 0.35f) {
+        // Swipe-to-look on open right screen space: SH2 Free TPP or SH4 Room 302 First-Person look
+        boolean allowSwipeLook = (settings != null && settings.cameraMode == 1)
+                || "sh4".equals(ProjectStorage.getActiveGame());
+        if (allowSwipeLook && camLookPointer == -1 && x >= getWidth() * 0.35f) {
             camLookPointer = pid;
             camLastX = x;
             camLastY = y;

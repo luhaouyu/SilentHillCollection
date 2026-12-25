@@ -697,40 +697,62 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
     if (!wide || w != frame_w || h != frame_h || !(a.regs & 1)) return 1.0f;
     if (stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3]) return 1.0f;
     bool tex_used = ShaderSamplesTexture(s, stages);
-    // Scan up to 256 vertices so PS2-port multi-strip post-process overlays (SH4 film grain, nightmare veil,
-    // blur/DOF, and fade-to-black passes split into vertical strips) are caught cleanly without scanning 3D meshes.
+    // Scan up to 256 vertices so PS2-port multi-strip & indexed post-process overlays (SH4 film grain,
+    // nightmare blur/double-vision, DOF, and fade-to-black passes) are caught cleanly.
     if (!prog || a.vertex_count <= 256) {
         const VertexElement& e = a.elements[0];
         const VertexBuffer& vb = a.buffers[e.buffer];
-        bool floats = e.format == DXGI_FORMAT_R32G32B32A32_FLOAT || e.format == DXGI_FORMAT_R32G32B32_FLOAT ||
+        bool is_f32 = e.format == DXGI_FORMAT_R32G32B32A32_FLOAT || e.format == DXGI_FORMAT_R32G32B32_FLOAT ||
                       e.format == DXGI_FORMAT_R32G32_FLOAT;
-        if (floats && vb.src && vb.stride && a.vertex_count && uint64_t(a.vertex_count) * vb.stride <= vb.bytes) {
+        bool is_s16 = e.format == DXGI_FORMAT_R16G16B16A16_SINT || e.format == DXGI_FORMAT_R16G16_SINT;
+        bool is_sn16 = e.format == DXGI_FORMAT_R16G16B16A16_SNORM || e.format == DXGI_FORMAT_R16G16_SNORM;
+        // Use actual available vertices in vb (indexed quads often have 4 unique verts in vb while vertex_count/indices is 6!)
+        const uint32_t avail_v = vb.stride ? (vb.bytes / vb.stride) : 0;
+        const uint32_t scan_n = std::min({a.vertex_count ? a.vertex_count : avail_v, avail_v, 256u});
+        if ((is_f32 || is_s16 || is_sn16) && vb.src && vb.stride && scan_n >= 3) {
             float lo = 1e9f, hi = -1e9f, loy = 1e9f, hiy = -1e9f;
-            const uint32_t scan_n = std::min(a.vertex_count, 256u);
             for (uint32_t v = 0; v < scan_n; v++) {
-                float p[2];
-                std::memcpy(p, vb.src + size_t(v) * vb.stride + e.offset, sizeof(p));
-                lo = std::min(lo, p[0]);
-                hi = std::max(hi, p[0]);
-                loy = std::min(loy, p[1]);
-                hiy = std::max(hiy, p[1]);
+                float px = 0.0f, py = 0.0f;
+                const uint8_t* ptr = vb.src + size_t(v) * vb.stride + e.offset;
+                if (is_f32) {
+                    float p[2];
+                    std::memcpy(p, ptr, sizeof(p));
+                    px = p[0]; py = p[1];
+                } else {
+                    int16_t p[2];
+                    std::memcpy(p, ptr, sizeof(p));
+                    float k = is_sn16 ? (1.0f / 32767.0f) : 1.0f;
+                    px = float(p[0]) * k; py = float(p[1]) * k;
+                }
+                lo = std::min(lo, px);
+                hi = std::max(hi, px);
+                loy = std::min(loy, py);
+                hiy = std::max(hiy, py);
             }
             // Account for PS2-port 512x448 virtual coordinates (512/640 = 0.80, 448/480 = 0.933)
-            // as well as shader-scaled coords via c[3] (e.g. c[3].x = 1.25 -> 512*1.25 = 640).
+            // as well as shader-scaled coords via c[3] or ortho matrix diagonal c[0].x / c[1].y.
             float sx = 1.0f, sy = 1.0f;
             bool clip_scaled_x = false, clip_scaled_y = false;
             if (prog) {
                 float cx = std::fabs(s.vsc[3][0]);
                 float cy = std::fabs(s.vsc[3][1]);
                 if (cx > 1.01f && cx < 4.0f) sx = cx;
-                else if (cx > 1e-4f && cx < 0.02f && (hi - lo) * cx >= 1.70f && (hi - lo) * cx <= 2.4f) clip_scaled_x = true;
+                else if (cx > 1e-4f && cx < 0.02f && (hi - lo) * cx >= 1.65f && (hi - lo) * cx <= 2.4f) clip_scaled_x = true;
                 if (cy > 1.01f && cy < 4.0f) sy = cy;
-                else if (cy > 1e-4f && cy < 0.02f && (hiy - loy) * cy >= 1.70f && (hiy - loy) * cy <= 2.4f) clip_scaled_y = true;
+                else if (cy > 1e-4f && cy < 0.02f && (hiy - loy) * cy >= 1.65f && (hiy - loy) * cy <= 2.4f) clip_scaled_y = true;
+                // Also check standard ortho matrix scale in c[0].x / c[1].y
+                float m00 = std::fabs(s.vsc[0][0]);
+                float m11 = std::fabs(s.vsc[1][1]);
+                if (!clip_scaled_x && m00 > 1e-4f && (hi - lo) * m00 >= 1.65f && (hi - lo) * m00 <= 2.4f) clip_scaled_x = true;
+                if (!clip_scaled_y && m11 > 1e-4f && (hiy - loy) * m11 >= 1.65f && (hiy - loy) * m11 <= 2.4f) clip_scaled_y = true;
             }
             float span_x = (hi - lo) * sx;
             float span_y = (hiy - loy) * sy;
-            bool full_x = clip_scaled_x || (span_x >= float(w) * 0.78f) || (lo <= -0.88f && hi >= 0.88f && (hi - lo) <= 2.2f);
-            bool full_y = clip_scaled_y || (span_y >= float(h) * 0.80f) || (loy <= -0.88f && hiy >= 0.88f && (hiy - loy) <= 2.2f);
+            bool z_off = (s.simple[kMDepthTestEnable >> 2] == 0) && (s.simple[kMDepthWriteEnable >> 2] == 0);
+            bool unit_x = z_off && (hi - lo) >= 0.90f && (hi - lo) <= 1.10f && lo >= -0.55f && hi <= 1.05f;
+            bool unit_y = z_off && (hiy - loy) >= 0.90f && (hiy - loy) <= 1.10f && loy >= -0.55f && hiy <= 1.05f;
+            bool full_x = clip_scaled_x || unit_x || (span_x >= float(w) * 0.78f) || (lo <= -0.88f && hi >= 0.88f && (hi - lo) <= 2.2f);
+            bool full_y = clip_scaled_y || unit_y || (span_y >= float(h) * 0.80f) || (loy <= -0.88f && hiy >= 0.88f && (hiy - loy) <= 2.2f);
             if (full_x) {
                 // Solid/gradient full-screen fades, transitions, and cinema letterbox bars
                 if (!tex_used) return 1.0f;
@@ -747,7 +769,7 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
                 }
                 if (is_fmv) return 1.0f;
                 if (full_y) {
-                    // Full-screen alpha-blended film grain, nightmare veil, blur/DOF, ghost distortion, and fades
+                    // Full-screen alpha-blended film grain, nightmare veil, dream blur, ghost distortion, and fades
                     if (s.simple[kMBlendEnable >> 2] != 0) return 1.0f;
                     // Opaque full-screen fades using a tiny 1x1..64x64 solid/noise texture, or Fill Screen mode
                     if (is_tiny_solid_or_noise || aspect_mode == 2) return 1.0f;

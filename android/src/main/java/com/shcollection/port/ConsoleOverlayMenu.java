@@ -323,10 +323,12 @@ public class ConsoleOverlayMenu extends FrameLayout {
                 settings.aspectMode = (settings.aspectMode + (dir == 0 ? 1 : dir) + aspects.length) % aspects.length;
             });
 
-            final String[] camModes = {"Classic (Fixed)", "Free TPP"};
-            addOptionRow("Camera Mode", () -> camModes[settings.cameraMode % camModes.length], dir -> {
-                settings.cameraMode = (settings.cameraMode + (dir == 0 ? 1 : dir) + camModes.length) % camModes.length;
-            });
+            if (!"sh4".equals(ProjectStorage.getActiveGame())) {
+                final String[] camModes = {"Classic (Fixed)", "Free TPP"};
+                addOptionRow("Camera Mode", () -> camModes[settings.cameraMode % camModes.length], dir -> {
+                    settings.cameraMode = (settings.cameraMode + (dir == 0 ? 1 : dir) + camModes.length) % camModes.length;
+                });
+            }
 
             final int[] fovVals = {0, 45, 55, 65, 75, 85, 95};
             addOptionRow("Field of View (FOV)", () -> settings.cameraFov == 0 ? "Default" : settings.cameraFov + "\u00B0", dir -> {

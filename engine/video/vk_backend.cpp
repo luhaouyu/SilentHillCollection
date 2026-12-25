@@ -742,7 +742,7 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
                     TextureDesc td;
                     if (Describe(s.textures[ti], td)) {
                         if (td.format == 0x24 || td.format == 0x25) is_fmv = true;
-                        if (td.w <= 64 && td.h <= 64) is_tiny_solid_or_noise = true;
+                        if (td.width <= 64 && td.height <= 64) is_tiny_solid_or_noise = true;
                     }
                 }
                 if (is_fmv) return 1.0f;

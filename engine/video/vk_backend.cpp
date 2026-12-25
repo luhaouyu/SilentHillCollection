@@ -714,19 +714,13 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
                 if (s.textures[0]) {
                     TextureDesc td;
                     if (Describe(s.textures[0], td)) {
-                        // In Fill mode (aspect_mode == 2), let full-width YUY2/UYVY FMV cutscenes fill horizontally
-                        if (br::config::Current().aspect_mode == 2 && (td.format == 0x24 || td.format == 0x25))
+                        // In Widescreen (16:9) & Fill modes (aspect_mode != 0), let full-width YUY2/UYVY FMV
+                        // cutscenes fill horizontally so cutscenes are never pillarboxed when widescreen is chosen.
+                        if (td.format == 0x24 || td.format == 0x25)
                             return 1.0f;
-                        // Full-screen alpha-blended small/tiled post-process quads (e.g. SH2 film grain / fog overlay)
-                        if (full_y && a.vertex_count <= 6 && s.simple[kMBlendEnable >> 2] != 0) {
-                            bool effect_tex = (td.width <= 256 || td.height <= 256);
-                            if (!effect_tex) {
-                                for (const auto& t : s.tss) {
-                                    if (t[kTssAddressU] == 1 || t[kTssAddressV] == 1) { effect_tex = true; break; }
-                                }
-                            }
-                            if (effect_tex) return 1.0f;
-                        }
+                        // Full-screen alpha-blended fades, transitions, film grain, and cutscene overlays
+                        if (full_y && a.vertex_count <= 6 && s.simple[kMBlendEnable >> 2] != 0)
+                            return 1.0f;
                     }
                 }
             }
@@ -2817,21 +2811,8 @@ void VulkanBackend::UploadTarget(Target& t, const Surface& s) {
     if (!PixelImage(tex, px, pitch, d.width, d.height)) return;
     float uv[4] = {0, 0, 1, 1};
     VkRect2D dst_rect = {{0, 0}, {t.w, t.h}};
-    // Keep full-frame CPU uploads (e.g., WMV FMV overlays & splash images) properly proportioned 4:3 in 16:9 mode;
-    // in Fill mode (aspect_mode == 2), allow full-frame uploads to fill horizontally.
-    float display_aspect = CurrentDisplayAspect();
-    if (!over && d.width == guest_w_ && d.height == guest_h_ &&
-        br::config::Current().aspect_mode == 1 && display_aspect > 1.38f) {
-        float narrow = 4.0f / 3.0f / display_aspect;
-        uint32_t dst_w = std::clamp<uint32_t>(uint32_t(std::lround(float(t.w) * narrow)), 1u, t.w);
-        int32_t pad_x = int32_t(t.w - dst_w) / 2;
-        EndRender();
-        Transition(t.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        VkClearColorValue black{};
-        VkImageSubresourceRange clr{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdClearColorImage(Cb(), t.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &clr);
-        dst_rect = {{pad_x, 0}, {dst_w, t.h}};
-    }
+    // Full-frame CPU uploads (WMV/XMV/Sofdec FMV overlays & transition fades) fill the active viewport cleanly
+    // in 16:9 and Fill modes (4:3 Original is already letterboxed at final presentation).
     Blit(t.img, dst_rect, tex, uv, {.alpha = true, .over = over});
     Retire(tex);
     t.epoch = DirtyEpoch(t.data);

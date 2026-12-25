@@ -5,6 +5,9 @@
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #include "core/log.h"
 #include "kernel/kernel.h"
@@ -351,12 +354,63 @@ void DecodeLevel(const TextureDesc& d, uint32_t level, uint32_t face, const uint
     out.resize(size_t(row_pitch) * h * z);
     uint32_t bpp = f.bits / 8;
     if (d.format == 0x24 || d.format == 0x25) {
-        // packed 4:2:2, two pixels share chroma (unrolled pair loop to halve multiplies on mobile CPUs)
+        // packed 4:2:2, two pixels share chroma (ARM64 NEON 16-pixel vector path for smooth 60fps FMV playback)
         const bool yuy2 = d.format == 0x24;
         for (uint32_t y = 0; y < h; y++) {
             const uint8_t* row = src + size_t(y) * d.pitch;
             uint8_t* orow = &out[size_t(y) * w * 4];
-            for (uint32_t x = 0; x < w; x += 2) {
+            uint32_t x = 0;
+#if defined(__aarch64__)
+            const int16x8_t v16 = vdupq_n_s16(16);
+            const int16x8_t v128 = vdupq_n_s16(128);
+            const int16x8_t c298 = vdupq_n_s16(298);
+            const int16x8_t c409 = vdupq_n_s16(409);
+            const int16x8_t c100 = vdupq_n_s16(100);
+            const int16x8_t c208 = vdupq_n_s16(208);
+            const int16x8_t c516 = vdupq_n_s16(516);
+            const uint8x16_t v255 = vdupq_n_u8(255);
+            for (; x + 16 <= w; x += 16) {
+                uint8x8x4_t raw = vld4_u8(row + size_t(x) * 2);
+                int16x8_t y0 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(yuy2 ? raw.val[0] : raw.val[1])), v16);
+                int16x8_t u  = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(yuy2 ? raw.val[1] : raw.val[0])), v128);
+                int16x8_t y1 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(yuy2 ? raw.val[2] : raw.val[3])), v16);
+                int16x8_t v  = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(yuy2 ? raw.val[3] : raw.val[2])), v128);
+
+                int32x4_t r_lo = vmlal_s16(vdupq_n_s32(128), vget_low_s16(v), vget_low_s16(c409));
+                int32x4_t r_hi = vmlal_s16(vdupq_n_s32(128), vget_high_s16(v), vget_high_s16(c409));
+                int32x4_t g_lo = vmlsl_s16(vmlsl_s16(vdupq_n_s32(128), vget_low_s16(u), vget_low_s16(c100)), vget_low_s16(v), vget_low_s16(c208));
+                int32x4_t g_hi = vmlsl_s16(vmlsl_s16(vdupq_n_s32(128), vget_high_s16(u), vget_high_s16(c100)), vget_high_s16(v), vget_high_s16(c208));
+                int32x4_t b_lo = vmlal_s16(vdupq_n_s32(128), vget_low_s16(u), vget_low_s16(c516));
+                int32x4_t b_hi = vmlal_s16(vdupq_n_s32(128), vget_high_s16(u), vget_high_s16(c516));
+
+                int32x4_t y0_lo = vmull_s16(vget_low_s16(y0), vget_low_s16(c298));
+                int32x4_t y0_hi = vmull_s16(vget_high_s16(y0), vget_high_s16(c298));
+                int32x4_t y1_lo = vmull_s16(vget_low_s16(y1), vget_low_s16(c298));
+                int32x4_t y1_hi = vmull_s16(vget_high_s16(y1), vget_high_s16(c298));
+
+                auto pack8 = [](int32x4_t lo, int32x4_t hi) -> uint8x8_t {
+                    int16x8_t s16 = vcombine_s16(vshrn_n_s32(lo, 8), vshrn_n_s32(hi, 8));
+                    return vqmovun_s16(s16);
+                };
+                uint8x8_t b0 = pack8(vaddq_s32(y0_lo, b_lo), vaddq_s32(y0_hi, b_hi));
+                uint8x8_t g0 = pack8(vaddq_s32(y0_lo, g_lo), vaddq_s32(y0_hi, g_hi));
+                uint8x8_t r0 = pack8(vaddq_s32(y0_lo, r_lo), vaddq_s32(y0_hi, r_hi));
+                uint8x8_t b1 = pack8(vaddq_s32(y1_lo, b_lo), vaddq_s32(y1_hi, b_hi));
+                uint8x8_t g1 = pack8(vaddq_s32(y1_lo, g_lo), vaddq_s32(y1_hi, g_hi));
+                uint8x8_t r1 = pack8(vaddq_s32(y1_lo, r_lo), vaddq_s32(y1_hi, r_hi));
+
+                uint8x8x2_t bz = vzip_u8(b0, b1);
+                uint8x8x2_t gz = vzip_u8(g0, g1);
+                uint8x8x2_t rz = vzip_u8(r0, r1);
+                uint8x16x4_t out4;
+                out4.val[0] = vcombine_u8(bz.val[0], bz.val[1]);
+                out4.val[1] = vcombine_u8(gz.val[0], gz.val[1]);
+                out4.val[2] = vcombine_u8(rz.val[0], rz.val[1]);
+                out4.val[3] = v255;
+                vst4q_u8(orow + size_t(x) * 4, out4);
+            }
+#endif
+            for (; x < w; x += 2) {
                 const uint8_t* p = row + size_t(x) * 2;
                 const int y0 = yuy2 ? p[0] : p[1];
                 const int u  = yuy2 ? p[1] : p[0];

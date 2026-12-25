@@ -186,9 +186,13 @@ X86_FUNC(sub_000F2600) {
 
     if (!allow_ots) {
         g_ots.active = false;
+        // In Room 302 First-Person (stage 1 / 10) or Classic camera, let right-side touch swipe
+        // steer the Xbox Right Stick directly so the user can smoothly look around by swiping!
+        br::pad::SetSwipeToRightStick(stage == 1 || stage == 10 || cfg.camera_mode == 0);
         __imp__sub_000F2600(ctx, base);
         return;
     }
+    br::pad::SetSwipeToRightStick(false);
 
     float px = ReadF32(kHenryPosAddr + 0);
     float py = ReadF32(kHenryPosAddr + 4);

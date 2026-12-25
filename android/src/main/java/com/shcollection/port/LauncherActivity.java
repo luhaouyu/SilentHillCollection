@@ -122,6 +122,12 @@ public final class LauncherActivity extends Activity {
             if (permissionDialog != null && permissionDialog.isShowing()) {
                 permissionDialog.dismiss();
             }
+            loadPosterAssets();
+            for (int i = 0; i < games.length; i++) {
+                cards[i].configure(games[i].posterBitmap, games[i].numeral, games[i].accentColor,
+                        games[i].playable ? ReflectedPosterCard.STATUS_NO_ISO : ReflectedPosterCard.STATUS_COMING_SOON);
+            }
+            backdropView.setTheme(games[selectedIndex].posterBitmap, games[selectedIndex].mistColor);
         }
         refreshIsoStatuses();
         updateBottomDock();
@@ -158,11 +164,40 @@ public final class LauncherActivity extends Activity {
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
         for (GameEntry g : games) {
+            Bitmap external = tryLoadUserBanner(g.id, opts);
+            if (external != null) {
+                g.posterBitmap = external;
+                continue;
+            }
             try (InputStream is = getAssets().open(g.posterAsset)) {
                 g.posterBitmap = BitmapFactory.decodeStream(is, null, opts);
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /** Loads custom banner images directly from /storage/emulated/0/SilentHillCColletion/ or /SilentHillCollection/ if present. */
+    private Bitmap tryLoadUserBanner(String gameId, BitmapFactory.Options opts) {
+        if (!ProjectStorage.hasAllFilesAccess()) return null;
+        String[] dirs = new String[] {
+                ProjectStorage.LEGACY_COLLECTION_DIR,
+                ProjectStorage.COLLECTION_ROOT_DIR,
+                ProjectStorage.COLLECTION_ROOT_DIR + "/banners"
+        };
+        String[] exts = new String[] {".jpeg", ".jpg", ".png", ".webp"};
+        for (String dir : dirs) {
+            for (String ext : exts) {
+                File f = new File(dir, gameId + ext);
+                if (f.isFile() && f.canRead()) {
+                    try {
+                        Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+                        if (bmp != null) return bmp;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     private void buildUi() {
@@ -186,9 +221,9 @@ public final class LauncherActivity extends Activity {
         int rawH = getResources().getDisplayMetrics().heightPixels;
         int screenW = Math.max(rawW, rawH);
         int screenH = Math.min(rawW, rawH);
-        int cardH = Math.round(screenH * 0.67f);
+        int cardH = Math.round(screenH * 0.72f);
         int cardW = Math.round(cardH * 0.49f);
-        int maxCardW = Math.round(screenW * 0.255f);
+        int maxCardW = Math.round(screenW * 0.265f);
         if (cardW > maxCardW) {
             cardW = maxCardW;
             cardH = Math.round(cardW / 0.49f);
@@ -208,7 +243,7 @@ public final class LauncherActivity extends Activity {
                 }
             });
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(cardW, cardH, Gravity.CENTER);
-            lp.topMargin = dp(4);
+            lp.topMargin = dp(8);
             carouselHost.addView(card, lp);
             cards[i] = card;
         }
@@ -268,14 +303,14 @@ public final class LauncherActivity extends Activity {
         root.addView(topBar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
-        // 4. Bottom Floating Glass Dock (Title + ISO Status | Page Indicator | Play Button)
+        // 4. Clean Bar-Free Floating Footer (no boxed bar — lets banner floor reflections shine cleanly!)
         LinearLayout dock = new LinearLayout(this);
         dock.setOrientation(LinearLayout.HORIZONTAL);
-        dock.setGravity(Gravity.CENTER_VERTICAL);
-        dock.setPadding(dp(20), dp(10), dp(18), dp(10));
-        dock.setBackground(makeDockDrawable());
+        dock.setGravity(Gravity.BOTTOM);
+        dock.setPadding(dp(4), dp(4), dp(4), dp(2));
+        dock.setBackgroundColor(Color.TRANSPARENT);
 
-        // Left title & status block
+        // Left title & status block (subtle text shadow for crisp legibility without any box)
         LinearLayout infoCol = new LinearLayout(this);
         infoCol.setOrientation(LinearLayout.VERTICAL);
 
@@ -284,6 +319,7 @@ public final class LauncherActivity extends Activity {
         metaTagView.setLetterSpacing(0.14f);
         metaTagView.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         metaTagView.setTextColor(0xFFFCA5A5);
+        metaTagView.setShadowLayer(6f, 0f, 2f, 0xE6000000);
         infoCol.addView(metaTagView);
 
         LinearLayout titleRow = new LinearLayout(this);
@@ -291,16 +327,18 @@ public final class LauncherActivity extends Activity {
         titleRow.setGravity(Gravity.BOTTOM);
 
         titleView = new TextView(this);
-        titleView.setTextSize(18);
+        titleView.setTextSize(19);
         titleView.setLetterSpacing(0.06f);
         titleView.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         titleView.setTextColor(Color.WHITE);
+        titleView.setShadowLayer(8f, 0f, 2f, 0xF0000000);
         titleRow.addView(titleView);
 
         subtitleView = new TextView(this);
         subtitleView.setTextSize(11);
         subtitleView.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL));
-        subtitleView.setTextColor(0xB8CBD5E1);
+        subtitleView.setTextColor(0xD8CBD5E1);
+        subtitleView.setShadowLayer(6f, 0f, 2f, 0xE6000000);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.leftMargin = dp(8);
@@ -312,18 +350,20 @@ public final class LauncherActivity extends Activity {
         isoStatusView = new TextView(this);
         isoStatusView.setTextSize(10);
         isoStatusView.setSingleLine(true);
-        isoStatusView.setTextColor(0x99CBD5E1);
+        isoStatusView.setTextColor(0xB8CBD5E1);
+        isoStatusView.setShadowLayer(6f, 0f, 2f, 0xE6000000);
         infoCol.addView(isoStatusView);
 
         dock.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Center 3-dot page indicator
+        // Center subtle 3-dot indicator
         LinearLayout dotsRow = new LinearLayout(this);
         dotsRow.setOrientation(LinearLayout.HORIZONTAL);
         dotsRow.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams dotsContainerLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dotsContainerLp.rightMargin = dp(18);
+        dotsContainerLp.bottomMargin = dp(10);
         for (int i = 0; i < 3; i++) {
             final int idx = i;
             View dot = new View(this);
@@ -336,7 +376,7 @@ public final class LauncherActivity extends Activity {
         }
         dock.addView(dotsRow, dotsContainerLp);
 
-        // Right primary PLAY button
+        // Right primary PLAY button (floating cleanly on the right without any bar)
         playButton = new TextView(this);
         playButton.setText("▶   PLAY");
         playButton.setTextSize(13);
@@ -351,9 +391,9 @@ public final class LauncherActivity extends Activity {
 
         FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-        dockLp.leftMargin = dp(20);
-        dockLp.rightMargin = dp(20);
-        dockLp.bottomMargin = dp(14);
+        dockLp.leftMargin = dp(24);
+        dockLp.rightMargin = dp(24);
+        dockLp.bottomMargin = dp(16);
         root.addView(dock, dockLp);
 
         setContentView(root);

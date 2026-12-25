@@ -40,6 +40,9 @@ std::atomic<bool> g_overlay_open{false};
 std::mutex g_cam_look_mutex;
 float g_cam_drag_dx = 0.0f;
 float g_cam_drag_dy = 0.0f;
+float g_rstick_vel_x = 0.0f;
+float g_rstick_vel_y = 0.0f;
+std::atomic<bool> g_swipe_to_rstick{false};
 std::atomic<int32_t> g_last_rx{0};
 std::atomic<int32_t> g_last_ry{0};
 std::atomic<bool> g_last_l2{false};
@@ -106,11 +109,26 @@ void ClearTouchState() {
 void SetOverlayActive(bool active) { g_overlay_open.store(active, std::memory_order_release); }
 bool IsOverlayActive() { return g_overlay_open.load(std::memory_order_acquire); }
 
+void SetSwipeToRightStick(bool enable) {
+    bool prev = g_swipe_to_rstick.exchange(enable, std::memory_order_relaxed);
+    if (prev != enable) {
+        std::lock_guard<std::mutex> lk(g_cam_look_mutex);
+        g_rstick_vel_x = 0.0f;
+        g_rstick_vel_y = 0.0f;
+    }
+}
+
 void AddTouchLookDelta(float dx, float dy) {
     if (IsOverlayActive()) return;
     std::lock_guard<std::mutex> lk(g_cam_look_mutex);
-    g_cam_drag_dx = std::clamp(g_cam_drag_dx + dx, -400.0f, 400.0f);
-    g_cam_drag_dy = std::clamp(g_cam_drag_dy + dy, -400.0f, 400.0f);
+    if (g_swipe_to_rstick.load(std::memory_order_relaxed)) {
+        // Convert pixel swipe into responsive Right Stick look impulse (Room 302 First-Person!)
+        g_rstick_vel_x = std::clamp(g_rstick_vel_x + dx * 2200.0f, -32767.0f, 32767.0f);
+        g_rstick_vel_y = std::clamp(g_rstick_vel_y - dy * 2200.0f, -32767.0f, 32767.0f);
+    } else {
+        g_cam_drag_dx = std::clamp(g_cam_drag_dx + dx, -400.0f, 400.0f);
+        g_cam_drag_dy = std::clamp(g_cam_drag_dy + dy, -400.0f, 400.0f);
+    }
 }
 
 void ConsumeCameraInput(float& out_drag_dx, float& out_drag_dy, float& out_rx, float& out_ry, bool& out_l2) {
@@ -253,6 +271,22 @@ Pad Poll(int port) {
         merge_stick(p.ly, br::pad::g_touch_ly.load(std::memory_order_relaxed));
         merge_stick(p.rx, br::pad::g_touch_rx.load(std::memory_order_relaxed));
         merge_stick(p.ry, br::pad::g_touch_ry.load(std::memory_order_relaxed));
+
+        // When swipe-to-right-stick is active (e.g. SH4 Room 302 First-Person), inject decayed swipe look
+        if (br::pad::g_swipe_to_rstick.load(std::memory_order_relaxed)) {
+            std::lock_guard<std::mutex> lk(br::pad::g_cam_look_mutex);
+            if (std::fabs(br::pad::g_rstick_vel_x) > 400.0f || std::fabs(br::pad::g_rstick_vel_y) > 400.0f) {
+                int32_t sx = std::clamp(int32_t(p.rx) + int32_t(br::pad::g_rstick_vel_x), -32767, 32767);
+                int32_t sy = std::clamp(int32_t(p.ry) + int32_t(br::pad::g_rstick_vel_y), -32767, 32767);
+                p.rx = static_cast<int16_t>(sx);
+                p.ry = static_cast<int16_t>(sy);
+                br::pad::g_rstick_vel_x *= 0.62f;
+                br::pad::g_rstick_vel_y *= 0.62f;
+            } else {
+                br::pad::g_rstick_vel_x = 0.0f;
+                br::pad::g_rstick_vel_y = 0.0f;
+            }
+        }
 
         br::pad::g_last_rx.store(p.rx, std::memory_order_relaxed);
         br::pad::g_last_ry.store(p.ry, std::memory_order_relaxed);

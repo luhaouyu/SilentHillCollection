@@ -13,6 +13,7 @@ bool IsOverlayActive();
 
 // Free TPP camera look input (touch right-screen drag deltas + merged right stick / L2 recenter)
 void AddTouchLookDelta(float dx, float dy);
+void SetSwipeToRightStick(bool enable);
 void ConsumeCameraInput(float& out_drag_dx, float& out_drag_dy, float& out_rx, float& out_ry, bool& out_l2);
 
 // Gamepad navigation events dispatched to Android ConsoleOverlayMenu while overlay is open

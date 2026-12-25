@@ -115,9 +115,12 @@ jobs:
           mv android/build/outputs/apk/release/android-release.apk "SilentHillCollection-${{ steps.version.outputs.name }}.apk"
 
       - uses: actions/upload-artifact@v5
+        if: env.RELEASE != 'true'
+        continue-on-error: true
         with:
           name: SilentHillCollection-${{ steps.version.outputs.name }}
           path: SilentHillCollection-${{ steps.version.outputs.name }}.apk
+          retention-days: 1
           if-no-files-found: error
 
       - name: Publish GitHub Release (Public Repo)

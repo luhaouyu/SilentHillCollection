@@ -748,7 +748,7 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
             }
             float span_x = (hi - lo) * sx;
             float span_y = (hiy - loy) * sy;
-            bool z_off = (s.simple[kMDepthTestEnable >> 2] == 0) && (s.simple[kMDepthWriteEnable >> 2] == 0);
+            bool z_off = (s.rs[kRsZEnable] == 0) && (s.simple[kMZWriteEnable >> 2] == 0);
             bool unit_x = z_off && (hi - lo) >= 0.90f && (hi - lo) <= 1.10f && lo >= -0.55f && hi <= 1.05f;
             bool unit_y = z_off && (hiy - loy) >= 0.90f && (hiy - loy) <= 1.10f && loy >= -0.55f && hiy <= 1.05f;
             bool full_x = clip_scaled_x || unit_x || (span_x >= float(w) * 0.78f) || (lo <= -0.88f && hi >= 0.88f && (hi - lo) <= 2.2f);
@@ -2745,8 +2745,13 @@ VkSampler VulkanBackend::StageSampler(const State& s, int i, const DrawTextures&
         sd.maxAnisotropy = std::min(float(an), props_.limits.maxSamplerAnisotropy);
     }
     uint32_t u = t[kTssAddressU], v = t[kTssAddressV];
-    sd.addressModeU = Address(clamp && u == kTaddressWrap ? kTaddressClamp : u);
-    sd.addressModeV = Address(clamp && v == kTaddressWrap ? kTaddressClamp : v);
+    // For 2D non-shadow textures with D3DTADDRESS_BORDER (4), border2d() in shaders.cpp enforces exact
+    // border clamping so Adreno 5xx/Vulkan 1.1 drivers never hit buggy hardware CLAMP_TO_BORDER wrapping!
+    bool sh_border = (stages.info[i].kind == kTex2D && !stages.info[i].shadow);
+    uint32_t eff_u = (sh_border && u == 4u) ? kTaddressClamp : (clamp && u == kTaddressWrap ? kTaddressClamp : u);
+    uint32_t eff_v = (sh_border && v == 4u) ? kTaddressClamp : (clamp && v == kTaddressWrap ? kTaddressClamp : v);
+    sd.addressModeU = Address(eff_u);
+    sd.addressModeV = Address(eff_v);
     sd.addressModeW = Address(t[kTssAddressW]);
     float limit = props_.limits.maxSamplerLodBias;
     sd.mipLodBias = std::clamp(Bits(t[kTssMipLodBias]), -limit, limit);

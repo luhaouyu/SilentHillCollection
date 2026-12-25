@@ -129,9 +129,22 @@ HLE_STDCALL(D3DDevice_MakeSpace1, 1) {
 #if defined(HAS_D3DDevice_Present) && HAS_D3DDevice_Present
 namespace {
 uint8_t g_sh2_game_vblank_div = 2;
+inline bool Sh2InFreeGameplay() {
+    return mem::IsCommitted(0x00FF7F90u) &&
+           mem::IsCommitted(0x00FED880u) &&
+           R32(0x00FF7F90u) == 0u &&
+           (R32(0x00FED7C8u) & 3u) == 0u &&
+           R32(0x00FED7C0u) != 0u;
+}
 inline uint8_t EffectiveSh2VBlankDiv() {
     uint32_t cap = br::config::Current().fps_limit;
-    if (cap == 0 || cap > 30) return 1u;  // Unlock native 30 FPS lock -> 60/90 FPS (delta-time safe)
+    if (cap == 0 || cap > 30) {
+        // Unlock 30 -> 60/90 FPS ONLY during active free gameplay!
+        // During in-engine cutscenes & voiced dialogues (!Sh2InFreeGameplay()), obey SH2's native
+        // divider (2 = 30 FPS in cutscenes, 1 = 60 FPS in menus) so subtitles never outrun spoken dialogue!
+        if (Sh2InFreeGameplay()) return 1u;
+        return g_sh2_game_vblank_div >= 1u ? g_sh2_game_vblank_div : 2u;
+    }
     return g_sh2_game_vblank_div >= 2u ? g_sh2_game_vblank_div : 2u;
 }
 inline void SyncSh2VBlankDiv() {
@@ -141,10 +154,12 @@ inline void SyncSh2VBlankDiv() {
         if (*p != want) *p = want;
     }
     // Sync SH2's native display refresh-rate divisor (0x0067A930, used by sub_0011BCA0: dt = vblanks / [0x67A930])
-    // so 90 FPS / 120 FPS Unlimited runs at exact 100% real-time speed without fast-forward!
+    // so 90 FPS / 120 FPS Unlimited runs at exact 100% real-time speed without fast-forward, while keeping
+    // 60.0 Hz base during 30 FPS cutscenes so dialogue subtitles stay frame-accurate!
     if (mem::IsCommitted(0x0067A930u)) {
         uint32_t cap = br::config::Current().fps_limit;
-        float want_hz = (cap == 0u) ? 120.0f : (cap > 60u ? float(std::clamp(cap, 60u, 120u)) : 60.0f);
+        bool high_hz = (cap == 0u || cap > 60u) && Sh2InFreeGameplay();
+        float want_hz = !high_hz ? 60.0f : (cap == 0u ? 120.0f : float(std::clamp(cap, 60u, 120u)));
         float cur_hz = 0.0f;
         uint32_t raw = R32(0x0067A930u);
         std::memcpy(&cur_hz, &raw, 4);

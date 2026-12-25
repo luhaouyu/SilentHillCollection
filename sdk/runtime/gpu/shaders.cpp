@@ -411,6 +411,13 @@ std::string TexFetch(const PixelKey& k, int i) {
     };
     auto tex2d = [&](const std::string& uv) {
         if (t.flags & kTexWide) return F("spreadtap(tex%d, smp%d, %s, spread[%d], %s)", i, i, uv.c_str(), i, Hooks().ReadScale(t).c_str());
+        uint32_t bmask = ((t.flags & kTexBorderU) ? 1u : 0u) | ((t.flags & kTexBorderV) ? 2u : 0u);
+        if (bmask) {
+            const char* bc = (t.flags & kTexBorderWhite) ? "float4(1,1,1,1)"
+                           : (t.flags & kTexBorderAlpha) ? "float4(0,0,0,1)"
+                                                         : "float4(0,0,0,0)";
+            return F("border2d(tex%d, smp%d, %s, %uu, %s)", i, i, uv.c_str(), bmask, bc);
+        }
         return F("tex%d.Sample(smp%d, %s)", i, i, uv.c_str());
     };
     auto cube = [&](const std::string& dir) {
@@ -438,7 +445,13 @@ std::string TexFetch(const PixelKey& k, int i) {
     switch (mode) {
         // PS_TEXTUREMODES: 1 project2d, 2 project3d, 3 cubemap, 4 passthru, 5 clipplane, 6 and 7 bumpenvmap, 9 dot_st, 0xA dot_zw, 0xD dot_str_3d, 0xE dot_str_cube, 0xF dpndnt_ar, 0x10 dpndnt_gb, 0x11 dotproduct
         case 0: return put("float4(0,0,0,1)");
-        case 1: return t.shadow ? depth("0") : put(sample2(F("%s.xy / %s.w", q, q)));
+        case 1: {
+            if (t.shadow) return depth("0");
+            bool bclamp = (t.kind == kTex2D) && ((t.flags & (kTexBorderU | kTexBorderV)) != 0);
+            std::string puv = bclamp ? F("(%s.w > 0.0001 ? (%s.xy / %s.w) : float2(-1, -1))", q, q, q)
+                                     : F("%s.xy / %s.w", q, q);
+            return put(sample2(puv));
+        }
         case 2: return t.shadow ? depth(F("%s.z / %s.w", q, q)) : put(sample3(F("%s.xyz / %s.w", q, q)));
         case 3: return put(sample3(tc + ".xyz"));
         case 4: return put(tc);
@@ -476,7 +489,13 @@ const char* kPsSbyte = R"(
 // unorm to byte b, less lo under 128 or hi from 128, over d
 float3 sbyte(float3 u, float lo, float hi, float d) { float3 b = u * 255; return (b - (b >= 128 ? hi : lo)) / d; }
 )";
-const char* kPsTail = R"(float4 spreadtap(Texture2D t, SamplerState s, float2 uv, float4 w, float m) {
+const char* kPsTail = R"(float4 border2d(Texture2D t, SamplerState s, float2 uv, uint mask, float4 bc) {
+    float4 v = t.Sample(s, uv);
+    bool oob = (((mask & 1u) != 0u) && (uv.x < 0.0 || uv.x > 1.0)) ||
+               (((mask & 2u) != 0u) && (uv.y < 0.0 || uv.y > 1.0));
+    return oob ? bc : v;
+}
+float4 spreadtap(Texture2D t, SamplerState s, float2 uv, float4 w, float m) {
     float4 c = 0;
     int n = (int)w.z;
     for (int y = 0; y < n; y++)
@@ -595,6 +614,22 @@ PixelKey MakePixelKey(const State& s, const TexInfo tex[4]) {
     for (int i = 0; i < 4; i++) {
         k.tex[i] = tex[i];
         if (s.tss[size_t(i)][kTssAlphaKill] == 4) k.alphakill |= 1u << i;  // D3DTALPHAKILL_ENABLE
+        if (tex[i].kind == kTex2D && !tex[i].shadow) {
+            uint32_t au = s.tss[size_t(i)][kTssAddressU];
+            uint32_t av = s.tss[size_t(i)][kTssAddressV];
+            uint8_t bf = 0;
+            if (au == 4u) bf |= kTexBorderU;
+            if (av == 4u) bf |= kTexBorderV;
+            if (bf) {
+                uint32_t argb = s.tss[size_t(i)][kTssBorderColor];
+                if ((argb >> 24) >= 128u) {
+                    bf |= kTexBorderAlpha;
+                    uint32_t sum = ((argb >> 16) & 255u) + ((argb >> 8) & 255u) + (argb & 255u);
+                    if (sum >= 384u) bf |= kTexBorderWhite;
+                }
+                k.tex[i].flags |= bf;
+            }
+        }
     }
     k.flat = s.simple[kMShadeMode >> 2] == 0x1D00;  // D3DSHADE_FLAT
     k.two_sided = s.rs[kRsTwoSidedLighting] != 0;
@@ -913,13 +948,26 @@ std::string PixelHlsl(const PixelKey& k) {
             const uint32_t* f = k.ff[i];
             if (f[0] <= 1) break;
             const TexInfo& t = k.tex[i];
-            std::string uv = TexUv(t, i, (k.proj >> i) & 1 ? F("tc%d.xy / tc%d.w", i, i) : F("tc%d.xy", i));
+            uint32_t bmask = (t.kind == kTex2D && !t.shadow)
+                                 ? (((t.flags & kTexBorderU) ? 1u : 0u) | ((t.flags & kTexBorderV) ? 2u : 0u))
+                                 : 0u;
+            std::string raw_uv = ((k.proj >> i) & 1)
+                                     ? (bmask ? F("(tc%d.w > 0.0001 ? (tc%d.xy / tc%d.w) : float2(-1, -1))", i, i, i)
+                                              : F("tc%d.xy / tc%d.w", i, i))
+                                     : F("tc%d.xy", i);
+            std::string uv = TexUv(t, i, raw_uv);
             std::string cube;
             if (t.shadow)
                 body += F("float4 t%d = shadow(tex%d, smp%d, ", i, i, i) + TexUv(t, i, F("tc%d.xy / tc%d.w", i, i)) +
                         F(", tc%d.z / tc%d.w, %d, i.pos.xy, texsize[%d].xy);\n", i, i, t.shadow, i);
             else if (t.kind == kTex2D && (t.flags & kTexWide))
                 body += F("float4 t%d = spreadtap(tex%d, smp%d, %s, spread[%d], %s);\n", i, i, i, uv.c_str(), i, Hooks().ReadScale(t).c_str());
+            else if (t.kind == kTex2D && bmask) {
+                const char* bc = (t.flags & kTexBorderWhite) ? "float4(1,1,1,1)"
+                               : (t.flags & kTexBorderAlpha) ? "float4(0,0,0,1)"
+                                                             : "float4(0,0,0,0)";
+                body += F("float4 t%d = border2d(tex%d, smp%d, %s, %uu, %s);\n", i, i, i, uv.c_str(), bmask, bc);
+            }
             else if (t.kind == kTex2D) body += F("float4 t%d = tex%d.Sample(smp%d, %s);\n", i, i, i, uv.c_str());
             else if (t.kind == kTexCube && !(cube = Hooks().Cube(t, i, F("tc%d.xyz", i))).empty()) body += F("float4 t%d = %s;\n", i, cube.c_str());
             else if (t.kind) body += F("float4 t%d = tex%d.Sample(smp%d, tc%d.xyz);\n", i, i, i, i);

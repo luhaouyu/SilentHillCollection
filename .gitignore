@@ -1,0 +1,17 @@
+assets/
+generated/
+out/
+third_party/
+build/
+.gradle/
+android/build/
+android/.cxx/
+*.iso
+*.xiso
+*.xbe
+*.jks
+*.keystore
+*.apk
+*.log
+logs/
+local.properties

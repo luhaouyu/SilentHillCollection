@@ -1,0 +1,148 @@
+# Builds Silent Hill Collection Android APK (SH2: Restless Dreams + SH4: The Room) on GitHub Actions
+name: Build Silent Hill Collection Android APK
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Publish a release with this tag (leave empty for a dev build)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      NDK_VERSION: 28.2.13676358
+      CMAKE_VERSION: 3.31.6
+      RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '' }}
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.event.repository.default_branch || github.ref }}
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Install Android SDK components
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-34" "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION"
+
+      - name: Decrypt SH2 & SH4 default.xbe
+        env:
+          XBE_KEY: ${{ secrets.XBE_KEY }}
+        run: |
+          if [ -z "$XBE_KEY" ]; then echo "::error::Missing XBE_KEY secret"; exit 1; fi
+          if [ ! -f ci/sh2_default.xbe.enc ]; then echo "::error::Missing ci/sh2_default.xbe.enc"; exit 1; fi
+          if [ ! -f ci/sh4_default.xbe.enc ]; then echo "::error::Missing ci/sh4_default.xbe.enc"; exit 1; fi
+          mkdir -p assets/sh2 assets/sh4
+          printf '%s' "$XBE_KEY" | tr -d '\r\n' > "$RUNNER_TEMP/xbe.key"
+
+          openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
+            -in ci/sh2_default.xbe.enc -out assets/sh2/default.xbe -pass "file:$RUNNER_TEMP/xbe.key"
+          openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
+            -in ci/sh4_default.xbe.enc -out assets/sh4/default.xbe -pass "file:$RUNNER_TEMP/xbe.key"
+          rm -f "$RUNNER_TEMP/xbe.key"
+
+          sha2=$(sha1sum assets/sh2/default.xbe | cut -d' ' -f1)
+          sha4=$(sha1sum assets/sh4/default.xbe | cut -d' ' -f1)
+          echo "SH2 default.xbe SHA-1: $sha2"
+          echo "SH4 default.xbe SHA-1: $sha4"
+          if [ "$sha2" != "d17c832b5a2ea08ec98360e2e5e16e012793caa2" ]; then
+            echo "::error::SHA-1 mismatch for Silent Hill 2 default.xbe"
+            exit 1
+          fi
+          if [ "$sha4" != "b1de953b8a85c99a60442ab9c3e0a5e60c8823f9" ]; then
+            echo "::error::SHA-1 mismatch for Silent Hill 4 default.xbe"
+            exit 1
+          fi
+
+      - name: Release keystore (optional secrets)
+        env:
+          KEYSTORE_B64: ${{ secrets.SHC_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.SHC_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SHC_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.SHC_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "SHC_KEYSTORE=$RUNNER_TEMP/release.jks"
+              echo "SHC_KEYSTORE_PASSWORD=$STORE_PASS"
+              echo "SHC_KEY_ALIAS=$KEY_ALIAS"
+              echo "SHC_KEY_PASSWORD=$KEY_PASS"
+            } >> "$GITHUB_ENV"
+          else
+            echo "No release keystore secret configured; Gradle will sign with debug keystore."
+          fi
+
+      - name: Determine version
+        id: version
+        run: |
+          if [ "$RELEASE" = "true" ]; then
+            tag="${{ inputs.release_tag }}"
+            name="${tag:-$GITHUB_REF_NAME}"
+            name="${name#v}"
+            digits=$(printf '%s' "$name" | tr -cd '0-9' | cut -c1-9)
+            code="${digits:-${{ github.run_number }}}"
+          else
+            name="dev-${GITHUB_SHA::7}"
+            code="${{ github.run_number }}"
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "GRADLE_ARGS=-PversionCode=$code -PversionName=$name" >> "$GITHUB_ENV"
+
+      - name: Recompile SH2 & SH4 XBEs & Build Release APK
+        run: |
+          chmod +x gradlew build.sh
+          ./build.sh
+          mv android/build/outputs/apk/release/android-release.apk "SilentHillCollection-${{ steps.version.outputs.name }}.apk"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: SilentHillCollection-${{ steps.version.outputs.name }}
+          path: SilentHillCollection-${{ steps.version.outputs.name }}.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (Public Repo)
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: luhaouyu/SilentHillCollection
+          token: ${{ secrets.PUBLIC_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: Silent Hill Collection Android ${{ inputs.release_tag || github.ref_name }}
+          body: |
+            **Silent Hill Collection** — Native Android ARM64 Vulkan 1.1+ Multi-Game Launcher & Engine.
+
+            ### Included Playable Titles
+            - **Silent Hill 2: Restless Dreams** (Original Xbox XDK 3925 — isolated `:sh2` process)
+            - **Silent Hill 4: The Room** (Original Xbox XDK 5849 — isolated `:sh4` process)
+            - **Silent Hill 3** (Launcher slot ready — planned future update)
+
+            ### Highlights
+            - Custom animated 3-game Launcher with mirror floor reflections & floating gamepad-symbol backdrop
+            - Free Over-The-Shoulder TPP Camera + Native Wall Collision + Custom FOV Slider (SH2 & SH4)
+            - 30 / 60 / 90 FPS Support + Vulkan Pre-Pass Anti-Stutter Pipeline
+            - Auto-detects ISOs in `/storage/emulated/0/SilentHillCollection/` (and preserves existing SH2 saves in `/storage/emulated/0/SilentHill2/`)
+
+            Version: `${{ steps.version.outputs.name }}`
+          files: SilentHillCollection-${{ steps.version.outputs.name }}.apk
+          fail_on_unmatched_files: true
+          make_latest: true

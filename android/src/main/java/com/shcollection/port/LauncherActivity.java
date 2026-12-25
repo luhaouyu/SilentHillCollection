@@ -95,15 +95,21 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        hideSystemBars();
         loadPosterAssets();
         buildUi();
+        hideSystemBars();
         refreshIsoStatuses();
         selectGame(selectedIndex, false);
 
         if (!ProjectStorage.hasAllFilesAccess()) {
             showStoragePermissionDialog();
         }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemBars();
     }
 
     @Override
@@ -128,17 +134,23 @@ public final class LauncherActivity extends Activity {
     }
 
     private void hideSystemBars() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            getWindow().setDecorFitsSystemWindows(false);
-            WindowInsetsController ctrl = getWindow().getInsetsController();
-            if (ctrl != null) {
-                ctrl.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                ctrl.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        try {
+            if (getWindow() == null) return;
+            View decor = getWindow().getDecorView();
+            if (decor == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                getWindow().setDecorFitsSystemWindows(false);
+                WindowInsetsController ctrl = getWindow().getInsetsController();
+                if (ctrl != null) {
+                    ctrl.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    ctrl.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            } else {
+                decor.setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
             }
-        } else {
-            getWindow().getDecorView().setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -170,8 +182,10 @@ public final class LauncherActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         root.addView(carouselHost, carouselLp);
 
-        int screenW = getResources().getDisplayMetrics().widthPixels;
-        int screenH = getResources().getDisplayMetrics().heightPixels;
+        int rawW = getResources().getDisplayMetrics().widthPixels;
+        int rawH = getResources().getDisplayMetrics().heightPixels;
+        int screenW = Math.max(rawW, rawH);
+        int screenH = Math.min(rawW, rawH);
         int cardH = Math.round(screenH * 0.67f);
         int cardW = Math.round(cardH * 0.49f);
         int maxCardW = Math.round(screenW * 0.255f);
@@ -399,7 +413,9 @@ public final class LauncherActivity extends Activity {
         GameEntry active = games[selectedIndex];
         backdropView.setTheme(active.posterBitmap, active.mistColor);
 
-        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int rawW = getResources().getDisplayMetrics().widthPixels;
+        int rawH = getResources().getDisplayMetrics().heightPixels;
+        int screenW = Math.max(rawW, rawH);
         float spread = Math.max(dp(170), screenW * 0.275f);
         long dur = animate ? 260L : 0L;
         DecelerateInterpolator interp = new DecelerateInterpolator(2.0f);

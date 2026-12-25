@@ -24,6 +24,7 @@
 
 #include "app/app.h"
 #include "core/config.h"
+#include "core/perf_hint.h"
 #include "core/runtime_host.h"
 #include "core/storage.h"
 #include "core/log.h"
@@ -138,13 +139,16 @@ float3 Source(float2 uv, float2 px) {
         for (int x = 0; x < n; x++) c += Tap(uv + px * ((float2(x, y) + 0.5) / n - 0.5));
     return c / (n * n);
 }
-// the cross's difference added back, held within the neighbours' range so edges get no halo
+// AMD FidelityFX CAS-inspired contrast-adaptive sharpening: crisp dark-corridor detail with zero halos
 float3 Sharpen(float2 uv, float3 c) {
     float2 r = src.xy * max(opts.z, 1.0);
     float3 n = Tap(uv + float2(0, -r.y)), s = Tap(uv + float2(0, r.y));
     float3 w = Tap(uv + float2(-r.x, 0)), e = Tap(uv + float2(r.x, 0));
-    float3 lo = min(c, min(min(n, s), min(w, e))), hi = max(c, max(max(n, s), max(w, e)));
-    return clamp(c + (4.0 * c - n - s - w - e) * 0.35, lo, hi);
+    float3 lo = min(c, min(min(n, s), min(w, e)));
+    float3 hi = max(c, max(max(n, s), max(w, e)));
+    float3 amp = sqrt(saturate(min(lo, 1.0 - hi) / max(hi, 1e-4)));
+    float3 weight = amp * -0.18;
+    return saturate((c + (n + s + w + e) * weight) / (1.0 + 4.0 * weight));
 }
 float3 Vivid(float3 c) {
     c = lerp(Luma(c).xxx, c, 1.3);
@@ -688,18 +692,22 @@ bool ShaderSamplesTexture(const State& s, const DrawTextures& stages) {
 // alpha-blended noise/film-grain/fog overlays keep 1.0 so they cover the full widescreen frame seamlessly.
 float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bool prog, uint32_t w, uint32_t h,
               uint32_t frame_w, uint32_t frame_h, float aspect) {
-    bool wide = br::config::Current().aspect_mode != 0 && aspect > 1.38f;
+    const int aspect_mode = br::config::Current().aspect_mode;
+    bool wide = aspect_mode != 0 && aspect > 1.38f;
     if (!wide || w != frame_w || h != frame_h || !(a.regs & 1)) return 1.0f;
     if (stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3]) return 1.0f;
     bool tex_used = ShaderSamplesTexture(s, stages);
-    if (!prog || a.vertex_count <= 24) {
+    // Scan up to 256 vertices so PS2-port multi-strip post-process overlays (SH4 film grain, nightmare veil,
+    // blur/DOF, and fade-to-black passes split into vertical strips) are caught cleanly without scanning 3D meshes.
+    if (!prog || a.vertex_count <= 256) {
         const VertexElement& e = a.elements[0];
         const VertexBuffer& vb = a.buffers[e.buffer];
         bool floats = e.format == DXGI_FORMAT_R32G32B32A32_FLOAT || e.format == DXGI_FORMAT_R32G32B32_FLOAT ||
                       e.format == DXGI_FORMAT_R32G32_FLOAT;
         if (floats && vb.src && vb.stride && a.vertex_count && uint64_t(a.vertex_count) * vb.stride <= vb.bytes) {
             float lo = 1e9f, hi = -1e9f, loy = 1e9f, hiy = -1e9f;
-            for (uint32_t v = 0; v < a.vertex_count; v++) {
+            const uint32_t scan_n = std::min(a.vertex_count, 256u);
+            for (uint32_t v = 0; v < scan_n; v++) {
                 float p[2];
                 std::memcpy(p, vb.src + size_t(v) * vb.stride + e.offset, sizeof(p));
                 lo = std::min(lo, p[0]);
@@ -707,35 +715,42 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
                 loy = std::min(loy, p[1]);
                 hiy = std::max(hiy, p[1]);
             }
-            // Account for games like Silent Hill 4 whose 2D shaders scale 512x448 virtual coords via c[3]
-            // (e.g. c[3].x = 1.25 -> 512 * 1.25 = 640, c[3].y = 1.0714 -> 448 * 1.0714 = 480).
+            // Account for PS2-port 512x448 virtual coordinates (512/640 = 0.80, 448/480 = 0.933)
+            // as well as shader-scaled coords via c[3] (e.g. c[3].x = 1.25 -> 512*1.25 = 640).
             float sx = 1.0f, sy = 1.0f;
             bool clip_scaled_x = false, clip_scaled_y = false;
             if (prog) {
                 float cx = std::fabs(s.vsc[3][0]);
                 float cy = std::fabs(s.vsc[3][1]);
                 if (cx > 1.01f && cx < 4.0f) sx = cx;
-                else if (cx > 1e-4f && cx < 0.02f && (hi - lo) * cx >= 1.75f && (hi - lo) * cx <= 2.4f) clip_scaled_x = true;
+                else if (cx > 1e-4f && cx < 0.02f && (hi - lo) * cx >= 1.70f && (hi - lo) * cx <= 2.4f) clip_scaled_x = true;
                 if (cy > 1.01f && cy < 4.0f) sy = cy;
-                else if (cy > 1e-4f && cy < 0.02f && (hiy - loy) * cy >= 1.75f && (hiy - loy) * cy <= 2.4f) clip_scaled_y = true;
+                else if (cy > 1e-4f && cy < 0.02f && (hiy - loy) * cy >= 1.70f && (hiy - loy) * cy <= 2.4f) clip_scaled_y = true;
             }
             float span_x = (hi - lo) * sx;
             float span_y = (hiy - loy) * sy;
-            bool full_x = clip_scaled_x || (span_x >= float(w) * 0.88f) || (lo <= -0.9f && hi >= 0.9f && (hi - lo) <= 2.2f);
-            bool full_y = clip_scaled_y || (span_y >= float(h) * 0.88f) || (loy <= -0.9f && hiy >= 0.9f && (hiy - loy) <= 2.2f);
+            bool full_x = clip_scaled_x || (span_x >= float(w) * 0.78f) || (lo <= -0.88f && hi >= 0.88f && (hi - lo) <= 2.2f);
+            bool full_y = clip_scaled_y || (span_y >= float(h) * 0.80f) || (loy <= -0.88f && hiy >= 0.88f && (hiy - loy) <= 2.2f);
             if (full_x) {
-                if (!tex_used) return 1.0f;  // Solid/gradient full-screen fade, transition, or cinema letterbox bars
-                if (s.textures[0]) {
+                // Solid/gradient full-screen fades, transitions, and cinema letterbox bars
+                if (!tex_used) return 1.0f;
+                // Check all 4 texture stages for YUY2/UYVY FMV cutscenes or small solid/noise fade textures
+                bool is_fmv = false;
+                bool is_tiny_solid_or_noise = false;
+                for (int ti = 0; ti < 4; ++ti) {
+                    if (!s.textures[ti]) continue;
                     TextureDesc td;
-                    if (Describe(s.textures[0], td)) {
-                        // In Widescreen (16:9) & Fill modes (aspect_mode != 0), let full-width YUY2/UYVY FMV
-                        // cutscenes fill horizontally so cutscenes are never pillarboxed when widescreen is chosen.
-                        if (td.format == 0x24 || td.format == 0x25)
-                            return 1.0f;
-                        // Full-screen alpha-blended fades, transitions, blur/DOF cutscene overlays, and film grain
-                        if (full_y && a.vertex_count <= 24 && s.simple[kMBlendEnable >> 2] != 0)
-                            return 1.0f;
+                    if (Describe(s.textures[ti], td)) {
+                        if (td.format == 0x24 || td.format == 0x25) is_fmv = true;
+                        if (td.w <= 64 && td.h <= 64) is_tiny_solid_or_noise = true;
                     }
+                }
+                if (is_fmv) return 1.0f;
+                if (full_y) {
+                    // Full-screen alpha-blended film grain, nightmare veil, blur/DOF, ghost distortion, and fades
+                    if (s.simple[kMBlendEnable >> 2] != 0) return 1.0f;
+                    // Opaque full-screen fades using a tiny 1x1..64x64 solid/noise texture, or Fill Screen mode
+                    if (is_tiny_solid_or_noise || aspect_mode == 2) return 1.0f;
                 }
             }
         }
@@ -3976,6 +3991,10 @@ void VulkanBackend::Present(const Surface& front) {
     ReleaseOldTextures();
     fps_n_++;
     auto now = std::chrono::steady_clock::now();
+    static auto s_prev_frame = now;
+    int64_t frame_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - s_prev_frame).count();
+    s_prev_frame = now;
+    br::perf::ReportFrame(frame_ns, br::config::Current().fps_limit);
     double el = std::chrono::duration<double>(now - fps_t_).count();
     if (el >= 0.5) {
         fps_ = fps_n_ / el;

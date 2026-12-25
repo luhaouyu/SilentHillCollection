@@ -48,6 +48,7 @@ set(COMMON_ENGINE_SOURCES
     ${REPO}/engine/core/config.cpp
     ${REPO}/engine/core/cheats.cpp
     ${REPO}/engine/core/logger.cpp
+    ${REPO}/engine/core/perf_hint.cpp
     ${REPO}/engine/core/storage.cpp
     ${REPO}/engine/core/runtime_host.cpp
     ${REPO}/engine/core/jni_bridge.cpp
@@ -101,9 +102,9 @@ function(add_sh_recomp_target TARGET_NAME GAME_MACRO CONFIG_TOML GEN_DIR)
         -fsigned-char
     )
 
-    # Host & SDK sources compiled with bionic/memfd shim and -O3
+    # Host & SDK sources compiled with bionic/memfd shim, -O3, and ThinLTO for minimal draw-call CPU overhead
     set_source_files_properties(${SDK_RUNTIME_SOURCES} ${COMMON_ENGINE_SOURCES} ${EXTRA_SOURCES}
-        PROPERTIES COMPILE_OPTIONS "-include;${REPO}/engine/compat/crt_shim.h;-O3"
+        PROPERTIES COMPILE_OPTIONS "-include;${REPO}/engine/compat/crt_shim.h;-O3;-flto=thin;-ffunction-sections;-fdata-sections"
     )
     set_source_files_properties(${RECOMP_SOURCES}
         PROPERTIES COMPILE_OPTIONS "-O3;-w;-fno-strict-aliasing;-fsigned-char"
@@ -120,7 +121,7 @@ function(add_sh_recomp_target TARGET_NAME GAME_MACRO CONFIG_TOML GEN_DIR)
         dl
     )
 
-    target_link_options(${TARGET_NAME} PRIVATE -Wl,-z,max-page-size=16384)
+    target_link_options(${TARGET_NAME} PRIVATE -flto=thin -Wl,--gc-sections -Wl,-z,max-page-size=16384)
 endfunction()
 
 # 1. Silent Hill 2: Restless Dreams (USA, XDK 3925)

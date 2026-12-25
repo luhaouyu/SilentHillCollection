@@ -18,6 +18,7 @@
 
 #include "core/diag.h"
 #include "core/log.h"
+#include "core/perf_hint.h"
 #include "gpu/backend.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
@@ -212,6 +213,7 @@ public:
     }
 
     void Present(const Surface& front) override {
+        br::perf::JoinThread();
         auto t = Clock::now();
         Cmd c{Op::Present};
         c.s1 = front;
@@ -447,6 +449,7 @@ private:
 
     void Run() {
         pthread_setname_np(pthread_self(), "render");
+        br::perf::JoinThread();
         for (;;) {
             Batch* b;
             {

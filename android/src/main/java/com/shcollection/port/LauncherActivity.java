@@ -310,24 +310,16 @@ public final class LauncherActivity extends Activity {
         dock.setPadding(dp(4), dp(4), dp(4), dp(2));
         dock.setBackgroundColor(Color.TRANSPARENT);
 
-        // Left title & status block (subtle text shadow for crisp legibility without any box)
+        // Left title block only (minimalist — no cluttered sub-bar or extra status lines)
         LinearLayout infoCol = new LinearLayout(this);
         infoCol.setOrientation(LinearLayout.VERTICAL);
-
-        metaTagView = new TextView(this);
-        metaTagView.setTextSize(9);
-        metaTagView.setLetterSpacing(0.14f);
-        metaTagView.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        metaTagView.setTextColor(0xFFFCA5A5);
-        metaTagView.setShadowLayer(6f, 0f, 2f, 0xE6000000);
-        infoCol.addView(metaTagView);
 
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.BOTTOM);
 
         titleView = new TextView(this);
-        titleView.setTextSize(19);
+        titleView.setTextSize(20);
         titleView.setLetterSpacing(0.06f);
         titleView.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         titleView.setTextColor(Color.WHITE);
@@ -335,48 +327,20 @@ public final class LauncherActivity extends Activity {
         titleRow.addView(titleView);
 
         subtitleView = new TextView(this);
-        subtitleView.setTextSize(11);
+        subtitleView.setTextSize(12);
         subtitleView.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL));
         subtitleView.setTextColor(0xD8CBD5E1);
         subtitleView.setShadowLayer(6f, 0f, 2f, 0xE6000000);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.leftMargin = dp(8);
-        subLp.bottomMargin = dp(1);
+        subLp.bottomMargin = dp(2);
         titleRow.addView(subtitleView, subLp);
 
         infoCol.addView(titleRow);
-
-        isoStatusView = new TextView(this);
-        isoStatusView.setTextSize(10);
-        isoStatusView.setSingleLine(true);
-        isoStatusView.setTextColor(0xB8CBD5E1);
-        isoStatusView.setShadowLayer(6f, 0f, 2f, 0xE6000000);
-        infoCol.addView(isoStatusView);
-
         dock.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Center subtle 3-dot indicator
-        LinearLayout dotsRow = new LinearLayout(this);
-        dotsRow.setOrientation(LinearLayout.HORIZONTAL);
-        dotsRow.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams dotsContainerLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dotsContainerLp.rightMargin = dp(18);
-        dotsContainerLp.bottomMargin = dp(10);
-        for (int i = 0; i < 3; i++) {
-            final int idx = i;
-            View dot = new View(this);
-            dot.setOnClickListener(v -> selectGame(idx, true));
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(7), dp(5));
-            dlp.leftMargin = dp(3);
-            dlp.rightMargin = dp(3);
-            dotsRow.addView(dot, dlp);
-            pageDots[i] = dot;
-        }
-        dock.addView(dotsRow, dotsContainerLp);
-
-        // Right primary PLAY button (floating cleanly on the right without any bar)
+        // Right primary PLAY button (floating cleanly on the right without any bar or indicator dots)
         playButton = new TextView(this);
         playButton.setText("▶   PLAY");
         playButton.setTextSize(13);
@@ -485,15 +449,6 @@ public final class LauncherActivity extends Activity {
                 card.setRotationY(rotY);
                 card.setAlpha(alpha);
             }
-
-            // Update indicator pills
-            GradientDrawable d = new GradientDrawable();
-            d.setCornerRadius(dp(3));
-            d.setColor(center ? 0xFFDC2626 : 0x48FFFFFF);
-            pageDots[i].setBackground(d);
-            LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) pageDots[i].getLayoutParams();
-            dlp.width = center ? dp(22) : dp(7);
-            pageDots[i].setLayoutParams(dlp);
         }
 
         updateBottomDock();
@@ -501,24 +456,13 @@ public final class LauncherActivity extends Activity {
 
     private void updateBottomDock() {
         GameEntry g = games[selectedIndex];
-        metaTagView.setText(g.metaTag);
         titleView.setText(g.title);
         subtitleView.setText(g.subtitle);
 
         if (!g.playable) {
-            isoStatusView.setText("Silent Hill 3 (PS2 / PC) · Coming in a future Collection update");
-            isoStatusView.setTextColor(0xCCFCA5A5);
             playButton.setText("COMING SOON");
             playButton.setBackground(makePlayButtonDrawable(false));
         } else {
-            File iso = ProjectStorage.findIsoForGame(this, g.id);
-            if (iso != null) {
-                isoStatusView.setText("✓  " + ProjectStorage.describeIsoForGame(this, g.id));
-                isoStatusView.setTextColor(0xCC86EFAC);
-            } else {
-                isoStatusView.setText("⚠  ISO missing · Put Xbox ISO in " + ProjectStorage.COLLECTION_ROOT_DIR + "/");
-                isoStatusView.setTextColor(0xCCFCD34D);
-            }
             playButton.setText("▶   PLAY");
             playButton.setBackground(makePlayButtonDrawable(true));
         }

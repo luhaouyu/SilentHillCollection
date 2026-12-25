@@ -142,14 +142,14 @@ public final class ReflectedPosterCard extends View {
             canvas.save();
             canvas.translate(0f, reflRect.top + cardRect.bottom);
             canvas.scale(1.0f, -1.0f);
-            drawBitmapCenterCrop(canvas, poster, cardRect, focusedCard ? 205 : 135);
+            drawBitmapCenterCrop(canvas, poster, cardRect, focusedCard ? 235 : 165);
             canvas.restore();
 
             // Subtle accent tint on floor reflection when focused
             if (focusedCard) {
                 sheenPaint.setShader(new LinearGradient(
                         0, reflRect.top, 0, reflRect.bottom,
-                        (accentColor & 0x00FFFFFF) | 0x24000000,
+                        (accentColor & 0x00FFFFFF) | 0x22000000,
                         0x00000000,
                         Shader.TileMode.CLAMP));
                 canvas.drawRect(reflRect, sheenPaint);
@@ -158,8 +158,8 @@ public final class ReflectedPosterCard extends View {
             // Linear fade mask (glossy mirror -> dissolves cleanly into dark floor)
             maskPaint.setShader(new LinearGradient(
                     0, reflRect.top, 0, reflRect.bottom,
-                    new int[] {focusedCard ? 0x82000000 : 0x52000000, 0x26000000, 0x00000000},
-                    new float[] {0.0f, 0.42f, 1.0f},
+                    new int[] {focusedCard ? 0xB8000000 : 0x72000000, 0x42000000, 0x00000000},
+                    new float[] {0.0f, 0.48f, 1.0f},
                     Shader.TileMode.CLAMP));
             canvas.drawRect(reflRect, maskPaint);
 

@@ -692,7 +692,7 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
     if (!wide || w != frame_w || h != frame_h || !(a.regs & 1)) return 1.0f;
     if (stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3]) return 1.0f;
     bool tex_used = ShaderSamplesTexture(s, stages);
-    if (!prog || a.vertex_count <= 6) {
+    if (!prog || a.vertex_count <= 24) {
         const VertexElement& e = a.elements[0];
         const VertexBuffer& vb = a.buffers[e.buffer];
         bool floats = e.format == DXGI_FORMAT_R32G32B32A32_FLOAT || e.format == DXGI_FORMAT_R32G32B32_FLOAT ||
@@ -707,10 +707,24 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
                 loy = std::min(loy, p[1]);
                 hiy = std::max(hiy, p[1]);
             }
-            bool full_x = (hi - lo >= float(w) * 0.9f) || (lo <= -0.9f && hi >= 0.9f && (hi - lo) <= 2.2f);
-            bool full_y = (hiy - loy >= float(h) * 0.9f) || (loy <= -0.9f && hiy >= 0.9f && (hiy - loy) <= 2.2f);
+            // Account for games like Silent Hill 4 whose 2D shaders scale 512x448 virtual coords via c[3]
+            // (e.g. c[3].x = 1.25 -> 512 * 1.25 = 640, c[3].y = 1.0714 -> 448 * 1.0714 = 480).
+            float sx = 1.0f, sy = 1.0f;
+            bool clip_scaled_x = false, clip_scaled_y = false;
+            if (prog) {
+                float cx = std::fabs(s.vsc[3][0]);
+                float cy = std::fabs(s.vsc[3][1]);
+                if (cx > 1.01f && cx < 4.0f) sx = cx;
+                else if (cx > 1e-4f && cx < 0.02f && (hi - lo) * cx >= 1.75f && (hi - lo) * cx <= 2.4f) clip_scaled_x = true;
+                if (cy > 1.01f && cy < 4.0f) sy = cy;
+                else if (cy > 1e-4f && cy < 0.02f && (hiy - loy) * cy >= 1.75f && (hiy - loy) * cy <= 2.4f) clip_scaled_y = true;
+            }
+            float span_x = (hi - lo) * sx;
+            float span_y = (hiy - loy) * sy;
+            bool full_x = clip_scaled_x || (span_x >= float(w) * 0.88f) || (lo <= -0.9f && hi >= 0.9f && (hi - lo) <= 2.2f);
+            bool full_y = clip_scaled_y || (span_y >= float(h) * 0.88f) || (loy <= -0.9f && hiy >= 0.9f && (hiy - loy) <= 2.2f);
             if (full_x) {
-                if (!tex_used) return 1.0f;  // Solid/gradient full-screen black transition fade or flash
+                if (!tex_used) return 1.0f;  // Solid/gradient full-screen fade, transition, or cinema letterbox bars
                 if (s.textures[0]) {
                     TextureDesc td;
                     if (Describe(s.textures[0], td)) {
@@ -718,8 +732,8 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
                         // cutscenes fill horizontally so cutscenes are never pillarboxed when widescreen is chosen.
                         if (td.format == 0x24 || td.format == 0x25)
                             return 1.0f;
-                        // Full-screen alpha-blended fades, transitions, film grain, and cutscene overlays
-                        if (full_y && a.vertex_count <= 6 && s.simple[kMBlendEnable >> 2] != 0)
+                        // Full-screen alpha-blended fades, transitions, blur/DOF cutscene overlays, and film grain
+                        if (full_y && a.vertex_count <= 24 && s.simple[kMBlendEnable >> 2] != 0)
                             return 1.0f;
                     }
                 }

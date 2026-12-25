@@ -281,13 +281,6 @@ public final class CollectionBackdropView extends View {
         if (floorShader != null) {
             floorPaint.setShader(floorShader);
             canvas.drawRect(0, h * 0.64f, w, h, floorPaint);
-            // Faint specular horizon line where cards sit above reflection floor
-            floorPaint.setShader(new LinearGradient(
-                    w * 0.12f, 0, w * 0.88f, 0,
-                    new int[] {0x00FFFFFF, 0x26FFFFFF, 0x00FFFFFF},
-                    new float[] {0.0f, 0.5f, 1.0f},
-                    Shader.TileMode.CLAMP));
-            canvas.drawRect(w * 0.12f, h * 0.725f, w * 0.88f, h * 0.725f + density, floorPaint);
         }
 
         // 7. Ultra-subtle horizontal film scanlines

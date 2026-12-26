@@ -183,8 +183,17 @@ void Pace() {
         br::host::g_next_pace += sim_period;
 
         if (br::host::g_next_pace > now) {
-            // Ahead of schedule: sleep to exact tick boundary (strictly prevents fast-forward!)
-            std::this_thread::sleep_until(br::host::g_next_pace);
+            // Hybrid sleep-then-spin: Android kernels often oversleep sleep_until by 2-6 ms,
+            // causing rhythmic micro-stutters ("nyendat-nyendat"). Sleep until 1.5 ms before
+            // the deadline, then yield/spin to hit the exact 16.67 ms boundary cleanly!
+            constexpr auto kSpinMargin = std::chrono::microseconds(1500);
+            auto wake = br::host::g_next_pace - kSpinMargin;
+            if (wake > now) {
+                std::this_thread::sleep_until(wake);
+            }
+            while (clock::now() < br::host::g_next_pace) {
+                std::this_thread::yield();
+            }
             sleep_ms = std::chrono::duration<double, std::milli>(clock::now() - now).count();
             br::host::g_consec_skips = 0;
         } else {

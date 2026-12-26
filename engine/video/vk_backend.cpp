@@ -735,7 +735,13 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
               uint32_t frame_w, uint32_t frame_h, float aspect, OverlayTracker& overlays) {
     const int aspect_mode = br::config::Current().aspect_mode;
     bool wide = aspect_mode != 0 && aspect > 1.38f;
-    if (!wide || w != frame_w || h != frame_h || !(a.regs & 1)) return 1.0f;
+    // Match both main backbuffer (640x480) AND 4:3 offscreen screen-aspect RTs (e.g. SH4 320x240 / 512x384
+    // title glow/blur passes) so glow/blur aligns 100% with foreground text instead of doubling!
+    // Never flatten square shadow maps (1:1 aspect).
+    const float rt_aspect = h ? (float(w) / float(h)) : 0.0f;
+    const bool screen_rt = (w == frame_w && h == frame_h) ||
+                           (w >= 256 && h >= 200 && rt_aspect >= 1.25f && rt_aspect <= 1.42f);
+    if (!wide || !screen_rt || !(a.regs & 1)) return 1.0f;
     bool tex_used = ShaderSamplesTexture(s, stages);
     const bool any_rt = stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3];
     const uint32_t vs_insns = (prog && s.vs) ? uint32_t(s.vs->program.size() / 4) : 0;
@@ -891,7 +897,7 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
                 if (is_fmv) return 1.0f;
                 if (any_rt && cinema_y) return 1.0f;
                 if (blend_on && cinema_y && (low_z || full_y)) return 1.0f;
-                if (full_y && (is_tiny_solid_or_noise || aspect_mode == 2)) return 1.0f;
+                if (full_y && is_tiny_solid_or_noise) return 1.0f;
             }
             if (any_rt) {
                 LOG_FIRST(16, "flatten-rt-kept: prog=%d insns=%u pre=%d ortho=%d vc=%u x=[%.2f..%.2f] y=[%.2f..%.2f] zen=%u zw=%u zf=0x%x",
@@ -2027,11 +2033,14 @@ bool VulkanBackend::CreateFixedImages() {
     // Submit(true) began the next recording; Init begins once more
     vkEndCommandBuffer(Cb());
     vkResetCommandPool(dev_, CurrentFrame().pool, 0);
-    // Pre-warm fullscreen blit pipelines once at startup so the very first FMV cutscene frame has zero
-    // glslang / vkCreateGraphicsPipelines stutter while audio begins playing!
+    // Pre-warm all fullscreen blit/present/depth pipelines once at startup so first FMV, gamma fade,
+    // post-filter, or shadow pass has zero glslang / vkCreateGraphicsPipelines stutter during gameplay!
     FullScreenPipeline(kBlitHlsl, "psmain", kBgra, VK_FORMAT_UNDEFINED, false);
     FullScreenPipeline(kBlitHlsl, "psmain", kBgra, VK_FORMAT_UNDEFINED, true);
+    FullScreenPipeline(kBlitHlsl, "psmain", swap_fmt_, VK_FORMAT_UNDEFINED, false);
     FullScreenPipeline(kFastBlitHlsl, "psmain", swap_fmt_, VK_FORMAT_UNDEFINED, false);
+    FullScreenPipeline(kPresentHlsl, "psmain", swap_fmt_, VK_FORMAT_UNDEFINED, false);
+    FullScreenPipeline(kDepthHlsl, "psmain", VK_FORMAT_UNDEFINED, depth_fmt_, false);
     return true;
 }
 
@@ -3940,7 +3949,13 @@ void VulkanBackend::RecordLate(uint32_t data) {
 bool VulkanBackend::AcquireImage(uint32_t& index) {
     if (!br::host::Foreground()) return false;
     if (!surface_ || surface_lost_ || br::host::SurfaceEpoch() != surface_epoch_) {
-        if (surface_) LOGI("vulkan: new surface (%s)", surface_lost_ ? "lost" : "new window");
+        if (surface_) {
+            LOGI("vulkan: new surface (%s)", surface_lost_ ? "lost" : "new window");
+            if (pipelines_.size() > cache_pipes_saved_) {
+                SavePipelineCache();
+                cache_pipes_saved_ = pipelines_.size();
+            }
+        }
         DestroySwapchain();
         if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
         surface_ = VK_NULL_HANDLE;
@@ -4085,10 +4100,10 @@ void VulkanBackend::UploadGammaRamp() {
 // textures kept by count and by bytes: without BC (PowerVR, Mali) DXT is decoded to BGRA, 4 to 8 times its size, and a
 // thousand of those ran a phone out of memory within minutes (#17)
 void VulkanBackend::ReleaseOldTextures() {
-    constexpr uint64_t kSweepEvery = 60;
-    constexpr size_t kTexturesKept = 768;  // low-RAM mobile friendly cache cap
-    constexpr uint64_t kIdleFrames = 480;
-    constexpr VkDeviceSize kTextureBytes = 256ull << 20;
+    constexpr uint64_t kSweepEvery = 120;
+    constexpr size_t kTexturesKept = 1280;  // keep recent room/camera textures resident to avoid CPU DXT re-decode hitches
+    constexpr uint64_t kIdleFrames = 1800;  // 30s grace window before evicting unused textures
+    constexpr VkDeviceSize kTextureBytes = 320ull << 20;
     if (presents_ % kSweepEvery != 0) return;
     VkDeviceSize bytes = 0;
     for (const auto& [key, t] : textures_) bytes += t.img.mem.size;
@@ -4205,7 +4220,9 @@ void VulkanBackend::Present(const Surface& front) {
         if (time_bits_) g_gpu_load = float(std::min(100.0, gpu_ns_ / (el * 1e7)));
         gpu_ns_ = 0;
     }
-    if (presents_ % 600 == 0 || (presents_ % 120 == 0 && pipelines_.size() >= cache_pipes_saved_ + 8)) {
+    // Avoid calling vkGetPipelineCacheData() every 2-10s on Mali (it locks the compiler cache & hitches 30-50ms!).
+    // Save once after boot warmup (frame 300), then at most once per 60s when >= 16 new pipelines accumulate, and on exit.
+    if (presents_ == 300 || (presents_ % 3600 == 0 && pipelines_.size() >= cache_pipes_saved_ + 16)) {
         SavePipelineCache();
         cache_pipes_saved_ = pipelines_.size();
     }

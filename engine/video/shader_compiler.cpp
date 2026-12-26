@@ -4,6 +4,7 @@
 #include <fstream>
 #include <mutex>
 #include <regex>
+#include <thread>
 
 #include <SPIRV/GlslangToSpv.h>
 #include <glslang/Public/ResourceLimits.h>
@@ -45,17 +46,21 @@ bool LoadCached(uint64_t hash, std::vector<uint32_t>& spirv) {
 }
 
 void SaveCached(uint64_t hash, const std::vector<uint32_t>& spirv) {
-    if (g_cache_dir.empty()) return;
+    if (g_cache_dir.empty() || spirv.empty()) return;
     std::filesystem::path target = CacheFile(hash);
-    std::filesystem::path tmp = target;
-    tmp += ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary);
-        if (!out) return;
-        out.write(reinterpret_cast<const char*>(spirv.data()), static_cast<std::streamsize>(spirv.size() * 4));
-    }
-    std::error_code ec;
-    std::filesystem::rename(tmp, target, ec);
+    std::vector<uint32_t> copy = spirv;
+    // Write SPIR-V disk cache asynchronously so new shaders never stall the render thread on Android flash I/O
+    std::thread([target = std::move(target), copy = std::move(copy)]() {
+        std::filesystem::path tmp = target;
+        tmp += ".tmp";
+        {
+            std::ofstream out(tmp, std::ios::binary);
+            if (!out) return;
+            out.write(reinterpret_cast<const char*>(copy.data()), static_cast<std::streamsize>(copy.size() * 4));
+        }
+        std::error_code ec;
+        std::filesystem::rename(tmp, target, ec);
+    }).detach();
 }
 }  // namespace
 

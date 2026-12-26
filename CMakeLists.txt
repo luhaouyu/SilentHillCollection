@@ -12,6 +12,7 @@ set(REPO ${CMAKE_CURRENT_SOURCE_DIR})
 set(SDK ${REPO}/sdk)
 set(XBE_GENERATED_SH2 ${REPO}/generated/sh2 CACHE PATH "Statically recompiled SH2 default.xbe output")
 set(XBE_GENERATED_SH4 ${REPO}/generated/sh4 CACHE PATH "Statically recompiled SH4 default.xbe output")
+set(XBE_GENERATED_SH3_PC ${REPO}/generated/sh3_pc CACHE PATH "Statically recompiled SH3 PC sh3.exe output")
 set(SHC_PGO_MODE "OFF" CACHE STRING "Clang PGO mode: OFF, GENERATE, or USE")
 set(SHC_PGO_DIR "${REPO}/ci/pgo" CACHE PATH "Directory containing merged <game>.profdata files for PGO USE")
 
@@ -171,6 +172,76 @@ add_sh_recomp_target(sh4recomp SH_GAME_SH4 "${REPO}/config/silenthill4.toml" "${
     ${REPO}/engine/games/sh4/game_hooks_sh4.cpp
 )
 apply_shc_pgo(sh4recomp sh4)
+
+# 2b. Silent Hill 3 (PC, Windows PE32 sh3.exe) — Unified x86 Recompiler + Win32/D3D8/DSound8/DInput8 -> Vulkan 1.1+
+if(EXISTS "${XBE_GENERATED_SH3_PC}/x86_func_mapping.cpp")
+    set(SDK_RUNTIME_NO_XDK_SOURCES ${SDK_RUNTIME_SOURCES})
+    list(FILTER SDK_RUNTIME_NO_XDK_SOURCES EXCLUDE REGEX "/runtime/xdk/")
+
+    file(STRINGS "${REPO}/config/silenthill3_pc.toml" SH3PC_PART_LINE REGEX "^partitions *=")
+    string(REGEX MATCH "[0-9]+" SH3PC_PART_COUNT "${SH3PC_PART_LINE}")
+    math(EXPR SH3PC_LAST_PART "${SH3PC_PART_COUNT} - 1")
+    set(SH3PC_RECOMP_SOURCES "${XBE_GENERATED_SH3_PC}/x86_func_mapping.cpp")
+    foreach(idx RANGE ${SH3PC_LAST_PART})
+        list(APPEND SH3PC_RECOMP_SOURCES "${XBE_GENERATED_SH3_PC}/x86_recomp.${idx}.cpp")
+    endforeach()
+
+    set(SH3PC_WIN32_SOURCES
+        ${REPO}/engine/win32/win32_kernel.cpp
+        ${REPO}/engine/win32/win32_user.cpp
+        ${REPO}/engine/win32/win32_dsound_dinput.cpp
+        ${REPO}/engine/win32/win32_d3d8.cpp
+        ${REPO}/engine/games/sh3_pc/game_hooks_sh3_pc.cpp
+    )
+
+    add_library(sh3pcrecomp SHARED
+        ${SDK_RUNTIME_NO_XDK_SOURCES}
+        ${COMMON_ENGINE_SOURCES}
+        ${SH3PC_WIN32_SOURCES}
+        ${SH3PC_RECOMP_SOURCES}
+    )
+
+    target_include_directories(sh3pcrecomp PRIVATE
+        ${REPO}/engine
+        ${REPO}/engine/compat
+        ${SDK}/runtime
+        ${SDK}/harness/compat
+        ${XBE_GENERATED_SH3_PC}
+    )
+
+    target_compile_definitions(sh3pcrecomp PRIVATE
+        SH_GAME_SH3_PC=1
+        XBE_RENDER_THREAD=1
+        ENABLE_HLSL=1
+    )
+
+    target_compile_options(sh3pcrecomp PRIVATE
+        -fno-strict-aliasing
+        -fsigned-char
+    )
+
+    set_source_files_properties(${SDK_RUNTIME_NO_XDK_SOURCES} ${COMMON_ENGINE_SOURCES} ${SH3PC_WIN32_SOURCES}
+        PROPERTIES COMPILE_OPTIONS "-include;${REPO}/engine/compat/crt_shim.h;-O3;-flto=thin;-fomit-frame-pointer;-ffp-contract=fast;-ffunction-sections;-fdata-sections"
+    )
+    set_source_files_properties(${SH3PC_RECOMP_SOURCES}
+        PROPERTIES COMPILE_OPTIONS "-O3;-w;-fno-strict-aliasing;-fsigned-char;-fomit-frame-pointer;-ffunction-sections;-fdata-sections"
+    )
+
+    target_link_libraries(sh3pcrecomp PRIVATE
+        SDL3::SDL3
+        glslang
+        glslang-default-resource-limits
+        SPIRV
+        vulkan
+        android
+        log
+        dl
+    )
+
+    target_link_options(sh3pcrecomp PRIVATE -flto=thin -Wl,--gc-sections -Wl,-z,max-page-size=16384)
+    apply_shc_pgo(sh3pcrecomp sh3pc)
+    message(STATUS "SH3 PC native x86->ARM64 Vulkan target enabled: libsh3pcrecomp.so")
+endif()
 
 # =============================================================================
 # 3. Silent Hill 3 (USA, PS2 SLUS-20622) — Static MIPS R5900 -> ARM64 + Vulkan GS

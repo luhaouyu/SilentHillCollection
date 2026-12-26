@@ -241,7 +241,8 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
                 } else {
                     Line(Fmt("\tX86_PUSH32(0x%Xu); x86_icall(ctx, base, 0x%Xu);", next, t));
                 }
-            } else if (ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY && ops[0].mem.base == ZYDIS_REGISTER_NONE &&
+            } else if (an_.img.kernel_thunk != 0 &&
+                       ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY && ops[0].mem.base == ZYDIS_REGISTER_NONE &&
                        ops[0].mem.index == ZYDIS_REGISTER_NONE && ops[0].mem.segment != ZYDIS_REGISTER_FS &&
                        uint32_t(ops[0].mem.disp.value) >= an_.img.kernel_thunk &&
                        uint32_t(ops[0].mem.disp.value) < an_.img.kernel_thunk + 0x400) {
@@ -273,7 +274,8 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
                     }
                     Line(Fmt("\tdefault: { X86_SAVE_FLAGS(); x86_icall(ctx, base, %s); return; }", Read(ops[0], ea).c_str()));
                     Line("\t}");
-                } else if (ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY && ops[0].mem.base == ZYDIS_REGISTER_NONE &&
+                } else if (an_.img.kernel_thunk != 0 &&
+                           ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY && ops[0].mem.base == ZYDIS_REGISTER_NONE &&
                            ops[0].mem.index == ZYDIS_REGISTER_NONE &&
                            uint32_t(ops[0].mem.disp.value) >= an_.img.kernel_thunk &&
                            uint32_t(ops[0].mem.disp.value) < an_.img.kernel_thunk + 0x400) {

@@ -10,6 +10,10 @@ namespace br::storage {
 inline constexpr const char* kGameTitle    = "Silent Hill 4: The Room";
 inline constexpr const char* kGameId       = "sh4";
 inline constexpr const char* kExpectedSha1 = "b1de953b8a85c99a60442ab9c3e0a5e60c8823f9";
+#elif defined(SH_GAME_SH3_PC)
+inline constexpr const char* kGameTitle    = "Silent Hill 3";
+inline constexpr const char* kGameId       = "sh3_pc";
+inline constexpr const char* kExpectedSha1 = "aa2aca6dba19bf510c9c2e92eefdc15e98266581";
 #else
 inline constexpr const char* kGameTitle    = "Silent Hill 2: Restless Dreams";
 inline constexpr const char* kGameId       = "sh2";

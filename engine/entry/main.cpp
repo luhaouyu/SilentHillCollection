@@ -127,7 +127,12 @@ int SDL_main(int /*argc*/, char** /*argv*/) {
         // Route Xbox X:/Y:/Z: scratch cache partitions to fast native internal storage instead of Android's
         // slow FUSE /storage/emulated/0/, while keeping E: saves on external storage.
         kernel::SetScratchDir((paths.internal_dir / (std::string("xbox_cache_") + br::storage::kGameId)).string());
-        if (!kernel::Boot(std::move(xbe), "default.xbe", paths.project_dir.string(), paths.hdd_dir.string())) {
+#ifdef SH_GAME_SH3_PC
+        const char* guest_exe_name = "sh3.exe";
+#else
+        const char* guest_exe_name = "default.xbe";
+#endif
+        if (!kernel::Boot(std::move(xbe), guest_exe_name, paths.project_dir.string(), paths.hdd_dir.string())) {
             LOGE("entry: kernel::Boot returned false!");
             g_running.store(false);
         }

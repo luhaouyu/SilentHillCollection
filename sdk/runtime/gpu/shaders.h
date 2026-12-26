@@ -27,6 +27,7 @@ enum : uint8_t {
 
 struct PixelKey {
     uint32_t programmable = 0;
+    uint64_t pc_ps_hash = 0;  // non-zero when programmable PC D3D8 ps_1_1..ps_1_4 shader is active
     // combiners, straight from D3DPIXELSHADERDEF
     uint32_t count = 0, rgb_in[8] = {}, rgb_out[8] = {}, a_in[8] = {}, a_out[8] = {}, final_abcd = 0, final_efg = 0;
     uint32_t tex_modes = 0, dot_mapping = 0, input_texture = 0, compare_mode = 0;
@@ -59,6 +60,7 @@ struct FixedKey {
 FixedKey MakeFixedKey(const State& s);
 std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode = 0, const FixedKey& f = {});
 std::string PixelHlsl(const PixelKey& k);
+std::string PcPixelHlsl(const PixelKey& k, const std::vector<uint32_t>& tokens);
 // a screen quad's vertex or pixel shader: texture coordinates as the quad was drawn, before its far edges were pulled out
 std::string QuadHlsl(std::string s);
 // the geometry shader that draws a point as its console pixel

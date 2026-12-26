@@ -171,8 +171,28 @@ public final class ProjectStorage {
         return 0;
     }
 
+    public static File findSh3PcExe(Context ctx) {
+        if (!hasAllFilesAccess(ctx)) return null;
+        File[] candidates = new File[] {
+                new File(COLLECTION_ROOT_DIR, "sh3_pc/sh3.exe"),
+                new File(COLLECTION_ROOT_DIR, "sh3_pc/SH3.exe"),
+                new File(COLLECTION_ROOT_DIR, "sh3_pc/Silent Hill 3/sh3.exe"),
+                new File(COLLECTION_ROOT_DIR, "Silent Hill 3/sh3.exe"),
+                new File(COLLECTION_ROOT_DIR, "sh3/sh3.exe"),
+                new File(COLLECTION_ROOT_DIR, "sh3.exe"),
+        };
+        for (File f : candidates) {
+            if (f.isFile() && f.length() > 100_000L) return f;
+        }
+        return null;
+    }
+
     public static File findIsoForGame(Context ctx, String gameId) {
         if (!hasAllFilesAccess(ctx)) return null;
+        if (GAME_SH3.equals(gameId)) {
+            File pcExe = findSh3PcExe(ctx);
+            if (pcExe != null) return pcExe;
+        }
 
         List<File> dirs = new ArrayList<>();
         dirs.add(projectDirForGame(ctx, gameId));
@@ -243,8 +263,14 @@ public final class ProjectStorage {
     public static String describeIsoForGame(Context ctx, String gameId) {
         File found = findIsoForGame(ctx, gameId);
         if (found != null) {
+            if (found.getName().toLowerCase(Locale.ROOT).endsWith(".exe")) {
+                return "PC Native (" + found.getName() + ")";
+            }
             double gb = found.length() / (1024.0 * 1024.0 * 1024.0);
             return found.getName() + String.format(Locale.US, " (%.2f GB)", gb);
+        }
+        if (GAME_SH3.equals(gameId)) {
+            return "Extract SH3 PC into " + COLLECTION_ROOT_DIR + "/sh3_pc/";
         }
         return "Place ISO in " + COLLECTION_ROOT_DIR + "/";
     }

@@ -103,6 +103,8 @@ int NameScore(const fs::path& p) {
 void Configure(const std::string& project_dir, const std::string& internal_dir, const std::string& custom_iso) {
 #ifdef SH_GAME_SH4
     const char* default_dir = "/storage/emulated/0/SilentHillCollection/sh4";
+#elif defined(SH_GAME_SH3_PC)
+    const char* default_dir = "/storage/emulated/0/SilentHillCollection/sh3_pc";
 #else
     const char* default_dir = "/storage/emulated/0/SilentHill2";
 #endif
@@ -126,6 +128,50 @@ std::string ActiveIsoPath() { return g_active_iso; }
 void SetCustomIso(const std::string& custom_iso) { g_paths.custom_iso_path = custom_iso; }
 
 bool MountAndLoadXbe(std::vector<uint8_t>& out_xbe, std::string& out_error) {
+#ifdef SH_GAME_SH3_PC
+    std::error_code ec;
+    auto try_pe = [&](const fs::path& exe_path) -> bool {
+        if (!fs::is_regular_file(exe_path, ec)) return false;
+        std::ifstream f(exe_path, std::ios::binary);
+        std::vector<uint8_t> buf((std::istreambuf_iterator<char>(f)), {});
+        if (buf.size() < 0x1000 || buf[0] != 'M' || buf[1] != 'Z') return false;
+        std::string sha = Sha1Hex(buf.data(), buf.size());
+        if (sha != kExpectedSha1) {
+            LOGW("storage: sh3.exe SHA-1 %s (expected %s) — booting anyway", sha.c_str(), kExpectedSha1);
+        } else {
+            LOGI("storage: verified Silent Hill 3 PC executable: %s", exe_path.string().c_str());
+        }
+        g_paths.project_dir = exe_path.parent_path();
+        g_active_iso = exe_path.string();
+        out_xbe = std::move(buf);
+        return true;
+    };
+
+    if (!g_paths.custom_iso_path.empty()) {
+        fs::path cp(g_paths.custom_iso_path);
+        if (fs::is_directory(cp, ec)) {
+            if (try_pe(cp / "sh3.exe") || try_pe(cp / "SH3.exe") || try_pe(cp / "Silent Hill 3" / "sh3.exe")) return true;
+        } else if (try_pe(cp)) {
+            return true;
+        }
+    }
+
+    std::vector<fs::path> pc_dirs = {
+        g_paths.project_dir,
+        g_paths.project_dir / "Silent Hill 3",
+        fs::path("/storage/emulated/0/SilentHillCollection/sh3_pc"),
+        fs::path("/storage/emulated/0/SilentHillCollection/sh3_pc/Silent Hill 3"),
+        fs::path("/storage/emulated/0/SilentHillCollection/Silent Hill 3"),
+        fs::path("/storage/emulated/0/SilentHillCollection/sh3"),
+        fs::path("/storage/emulated/0/SilentHillCollection"),
+    };
+    for (const auto& d : pc_dirs) {
+        if (try_pe(d / "sh3.exe") || try_pe(d / "SH3.exe")) return true;
+    }
+    out_error = "Extract Silent Hill 3 PC (sh3.exe + data/) into /storage/emulated/0/SilentHillCollection/sh3_pc/";
+    LOGE("storage: %s", out_error.c_str());
+    return false;
+#else
     std::string err;
 
     // 1. Explicit ISO path passed from Launcher or Android SAF
@@ -186,6 +232,7 @@ bool MountAndLoadXbe(std::vector<uint8_t>& out_xbe, std::string& out_error) {
     out_error = std::string("No valid ") + kGameTitle + " ISO found in /storage/emulated/0/SilentHillCollection/";
     LOGE("storage: %s", out_error.c_str());
     return false;
+#endif
 }
 
 }  // namespace br::storage

@@ -44,6 +44,11 @@ if [ ! -f generated/sh4/x86_func_mapping.cpp ]; then
     "$TOOLS_BUILD/xbe_recomp" config/silenthill4.toml --xdk sdk/xdk
 fi
 
+if [ -f assets/sh3_pc/sh3.exe ] && [ ! -f generated/sh3_pc/x86_func_mapping.cpp ]; then
+    echo "=== Recompiling Silent Hill 3 (PC PE32 sh3.exe) x86 -> C++ ==="
+    "$TOOLS_BUILD/xbe_recomp" config/silenthill3_pc.toml
+fi
+
 # Recompile Silent Hill 3 (PS2 SLUS-20622) via ps2-native-recomp eerecomp if ELF is present
 if [ -f assets/sh3/SLUS_206.22 ]; then
     mkdir -p "$TOOLS_BUILD" generated/sh3

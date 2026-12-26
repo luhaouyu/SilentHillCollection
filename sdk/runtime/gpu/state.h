@@ -128,9 +128,10 @@ enum : uint32_t {
 struct VertexShader {
     uint32_t handle = 0;       // guest handle, record address | 1
     std::vector<uint32_t> decl;
-    std::vector<uint32_t> program;  // 4 dwords per instruction
-    uint32_t program_type = 0;      // 0x2078 vertex, 0x7378 state, 0x7778 read/write
+    std::vector<uint32_t> program;  // 4 dwords per instruction (Xbox NV2A) or PC D3D8 SM1.x bytecode
+    uint32_t program_type = 0;      // 0x2078 vertex, 0x7378 state, 0x7778 read/write, 0xFFFE0101 PC vs_1_1
     uint64_t hash = 0;
+    bool pc_sm1 = false;            // true when program holds PC D3D8 vs_1_1 token stream
     // stream layout parsed from the declaration: register -> stream, offset, type
     struct Input {
         int stream = -1;
@@ -145,6 +146,8 @@ struct VertexShader {
 struct PixelShader {
     uint32_t handle = 0;
     uint32_t def[0xF0 / 4] = {};  // D3DPIXELSHADERDEF
+    std::vector<uint32_t> pc_bytecode;  // PC D3D8 ps_1_1..ps_1_4 token stream (when non-empty)
+    uint64_t pc_hash = 0;
 };
 
 struct Viewport {

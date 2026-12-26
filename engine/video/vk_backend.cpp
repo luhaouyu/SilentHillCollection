@@ -658,6 +658,7 @@ bool ShaderSamplesTexture(const State& s, const DrawTextures& stages) {
                    stages.info[2].kind != kTexNone || stages.info[3].kind != kTexNone;
     if (!any_tex) return false;
     if (s.ps) {
+        if (!s.ps->pc_bytecode.empty()) return any_tex;
         // Programmable pixel shader: 4x 5-bit texture modes in kRsPsTextureModes; 0 = NONE
         uint32_t tm = s.rs[kRsPsTextureModes];
         for (int i = 0; i < 4; ++i) {
@@ -743,10 +744,8 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
     const bool any_rt = stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3];
     const uint32_t vs_insns = (prog && s.vs) ? uint32_t(s.vs->program.size() / 4) : 0;
     const bool blend_on = s.simple[kMBlendEnable >> 2] != 0;
-    // On NV2A, kRsZEnable==0 disables depth testing AND writing even if kMZWriteEnable was left set!
-    // Also treat ZFunc==ALWAYS (0x207) with ZWrite==0 as depth-off (common for fullscreen post-process passes).
-    const bool z_off = (s.rs[kRsZEnable] == 0) ||
-                       (s.simple[kMZFunc >> 2] == 0x207 && s.simple[kMZWriteEnable >> 2] == 0);
+    // On NV2A, kRsZEnable==0 OR kMZFunc==ALWAYS (0x207) disables depth testing (even if ZWriteEnable is left set).
+    const bool z_off = (s.rs[kRsZEnable] == 0) || (s.simple[kMZFunc >> 2] == 0x207);
     // Detect fixed-function orthographic projection (proj[11]==0 && proj[15]==1) vs perspective (proj[11]!=0)
     const auto& P = s.transforms[3];
     const bool is_fixed_ortho = !prog && !a.pretransformed &&
@@ -758,12 +757,32 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
     const bool is_2d_pipe = a.pretransformed || is_fixed_ortho || (z_off && prog && vs_insns > 0 && vs_insns <= 8);
     // Strictly non-perspective 2D pass (depth test off) for multi-draw tiled overlay tracking
     const bool is_pure_screen_2d = z_off && is_2d_pipe;
-    // Only full-screen 2D/post-process RT passes (dream blur, bloom, film grain, DOF, feedback) keep 1.0!
-    // 3D depth-tested world objects sampling an RT (e.g. SH4 dynamic drop shadows & portal holes) MUST keep 4:3/aspect
-    // so they stay pinned to 3D world geometry instead of floating/sliding horizontally when the camera moves!
-    if (any_rt && (z_off || is_2d_pipe)) return 1.0f;
+    // Full-screen post-process / feedback RT passes (dream blur, bloom, sepia haze, film grain, DOF):
+    // - Always keep 1.0 when depth test is off or 2D pipe.
+    // - Also keep 1.0 when sampling a full-frame/half-frame post-process RT (>=320x240 and non-small-square,
+    //   e.g. 640x480, 320x240, 512x448, 512x512) with a small quad/strip vertex count (<=64) even if the game
+    //   left ZEnable=1 (e.g. SH4 Room 302 full-screen haze/bloom pass that otherwise squishes a 0.60x box over
+    //   the already-Hor+ backbuffer and leaves duplicated window/globe strips on the left & right edges!).
+    //   3D world drop shadows & portal holes use <=256x256 square RTs and stay pinned to 4:3/aspect!
+    if (any_rt) {
+        if (z_off || is_2d_pipe) return 1.0f;
+        bool screen_rt = false;
+        bool large_sq_rt = false;
+        for (int ti = 0; ti < 4; ++ti) {
+            if (!stages.rt[ti]) continue;
+            uint32_t tw = stages.tex_w[ti], th = stages.tex_h[ti];
+            if ((tw == frame_w && th == frame_h) || (tw == frame_w / 2 && th == frame_h / 2) ||
+                (tw >= 320 && th >= 240 && tw != th)) {
+                screen_rt = true;
+                break;
+            }
+            if (tw >= 512 && th >= 512) large_sq_rt = true;
+        }
+        const uint32_t vc_est = a.vertex_count ? a.vertex_count : a.draw_count;
+        if (screen_rt || (large_sq_rt && vc_est <= 64u)) return 1.0f;
+    }
 
-    // Scan vertices for 2D/depth-off overlays (or YUY2 FMV quads) — NEVER flatten depth-tested 3D world meshes!
+    // Scan vertices for 2D/depth-off overlays, RT passes, or YUY2 FMV quads — NEVER flatten depth-tested 3D world meshes!
     bool has_fmv_tex = false;
     for (int ti = 0; ti < 4; ++ti) {
         if (!s.textures[ti]) continue;
@@ -773,7 +792,7 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
             break;
         }
     }
-    if (has_fmv_tex || is_2d_pipe || z_off) {
+    if (has_fmv_tex || any_rt || is_2d_pipe || z_off) {
         const VertexElement& e = a.elements[0];
         const VertexBuffer& vb = a.buffers[e.buffer];
         bool is_f32 = e.format == DXGI_FORMAT_R32G32B32A32_FLOAT || e.format == DXGI_FORMAT_R32G32B32_FLOAT ||
@@ -1136,12 +1155,18 @@ void FillSurfaceConstants(const State& s, GuestExtent size, DrawConstants& c) {
 
 void FillCombinerConstants(const State& s, DrawConstants& c) {
     if (s.ps) {
-        for (int i = 0; i < 8; i++) {
-            Color(SimpleState(s, kMPsConstant0 + i * 4), c.pc[i * 2]);
-            Color(SimpleState(s, kMPsConstant1 + i * 4), c.pc[i * 2 + 1]);
+        if (!s.ps->pc_bytecode.empty()) {
+            for (int i = 0; i < 16; i++) {
+                std::memcpy(c.pc[i], s.psc[i].data(), 16);
+            }
+        } else {
+            for (int i = 0; i < 8; i++) {
+                Color(SimpleState(s, kMPsConstant0 + i * 4), c.pc[i * 2]);
+                Color(SimpleState(s, kMPsConstant1 + i * 4), c.pc[i * 2 + 1]);
+            }
+            Color(SimpleState(s, kMPsFinalConstant0), c.pc[16]);
+            Color(SimpleState(s, kMPsFinalConstant1), c.pc[17]);
         }
-        Color(SimpleState(s, kMPsFinalConstant0), c.pc[16]);
-        Color(SimpleState(s, kMPsFinalConstant1), c.pc[17]);
     }
     Color(s.rs[kRsTextureFactor], c.tfactor);
 }
@@ -1462,7 +1487,7 @@ private:
 
     // draws
     void EnsureVertexShader(const State& s, const Assembled& a, DrawShaders& sh);
-    void EnsurePixelShader(const PixelKey& pk, DrawShaders& sh);
+    void EnsurePixelShader(const State& s, const PixelKey& pk, DrawShaders& sh);
     bool BindStageTextures(const State& s, DrawTextures& stages);
     VkImageView BindTexture(const State& s, int stage, DrawTextures& stages);
     VkImageView BindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t, bool box,
@@ -3175,13 +3200,16 @@ void VulkanBackend::EnsureVertexShader(const State& s, const Assembled& a, DrawS
     shader_src_[sh.vkey] = sh.vh;
 }
 
-void VulkanBackend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
+void VulkanBackend::EnsurePixelShader(const State& s, const PixelKey& pk, DrawShaders& sh) {
     if (auto it = shader_src_.find(sh.pkey ^ kPixelKeySalt); it != shader_src_.end()) {
         sh.ph = it->second;
         sh.ps = modules_[sh.ph];
         return;
     }
-    sh.ps = Module(PixelHlsl(pk), "main", br::shader::Stage::Pixel, sh.ph);
+    std::string hlsl = (pk.pc_ps_hash && s.ps && !s.ps->pc_bytecode.empty())
+                           ? PcPixelHlsl(pk, s.ps->pc_bytecode)
+                           : PixelHlsl(pk);
+    sh.ps = Module(hlsl, "main", br::shader::Stage::Pixel, sh.ph);
     shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
 }
 
@@ -3414,10 +3442,16 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures& 
 bool VulkanBackend::BindStageTextures(const State& s, DrawTextures& stages) {
     uint32_t active = 0;
     if (s.ps) {
-        uint32_t modes = s.rs[kRsPsTextureModes];
-        for (int i = 0; i < 4; i++) {
-            uint32_t m = (modes >> (i * 5)) & 0x1Fu;
-            if (m && m != 4u && m != 5u && m != 0xAu && m != 0x11u) active |= (1u << i);
+        if (!s.ps->pc_bytecode.empty()) {
+            for (int i = 0; i < 4; i++) {
+                if (s.textures[size_t(i)]) active |= (1u << i);
+            }
+        } else {
+            uint32_t modes = s.rs[kRsPsTextureModes];
+            for (int i = 0; i < 4; i++) {
+                uint32_t m = (modes >> (i * 5)) & 0x1Fu;
+                if (m && m != 4u && m != 5u && m != 0xAu && m != 0x11u) active |= (1u << i);
+            }
         }
     } else {
         for (int i = 0; i < 4; i++) {
@@ -3544,7 +3578,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (!BindStageTextures(s, stages) || !draw_rt_ && !draw_ds_) return;
     PixelKey pk = MakePixelKey(s, stages.info);
     sh.pkey = Hash(&pk, sizeof(pk));
-    EnsurePixelShader(pk, sh);
+    EnsurePixelShader(s, pk, sh);
     if (!sh.vs || !sh.ps) return;
 
     PsoKey k;

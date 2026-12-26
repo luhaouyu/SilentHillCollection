@@ -24,6 +24,10 @@ void Init();
 uint32_t KernelThunkAddress(uint32_t ordinal);
 }  // namespace dispatch
 
+namespace win32 {
+void ResolvePeImports(const xbe::Image& img, const std::string& game_dir, const std::string& data_dir) __attribute__((weak));
+}  // namespace win32
+
 namespace xnet {
 void CloseSockets();  // xdk/xnet.cpp
 }
@@ -104,32 +108,50 @@ bool Boot(std::vector<uint8_t> xbe, const std::string& xbe_name, const std::stri
 
     mem::ReserveImage(img.base, img.image_size);
     std::memcpy(g_base + img.base, img.file.data(), std::min<size_t>(img.header_size, img.file.size()));
-    // XBE header 0x120 points at the section headers, 56 bytes each, +0x18 is the reference count that marks one loaded
-    uint32_t sec_hdr = img.U32(0x120);
-    for (size_t i = 0; i < img.sections.size(); i++) {
-        auto& s = img.sections[i];
-        if (!(s.flags & xbe::kPreload)) continue;
-        std::memcpy(g_base + s.va, img.file.data() + s.raw, std::min(s.rsize, s.vsize));
-        W32(sec_hdr + uint32_t(i) * 56 + 0x18, 1);
+    if (img.is_pe) {
+        for (size_t i = 0; i < img.sections.size(); i++) {
+            auto& s = img.sections[i];
+            if (s.raw < img.file.size() && s.rsize > 0) {
+                uint32_t copy_n = std::min<uint32_t>(std::min(s.rsize, s.vsize), uint32_t(img.file.size() - s.raw));
+                std::memcpy(g_base + s.va, img.file.data() + s.raw, copy_n);
+            }
+        }
+    } else {
+        // XBE header 0x120 points at the section headers, 56 bytes each, +0x18 is the reference count that marks one loaded
+        uint32_t sec_hdr = img.U32(0x120);
+        for (size_t i = 0; i < img.sections.size(); i++) {
+            auto& s = img.sections[i];
+            if (!(s.flags & xbe::kPreload)) continue;
+            std::memcpy(g_base + s.va, img.file.data() + s.raw, std::min(s.rsize, s.vsize));
+            W32(sec_hdr + uint32_t(i) * 56 + 0x18, 1);
+        }
     }
     if (app::kGame.loaded) app::kGame.loaded();
 
     InitKernelData();
     dispatch::Init();
 
-    uint32_t missing = 0;
-    for (uint32_t slot = img.kernel_thunk;; slot += 4) {
-        uint32_t v = R32(slot);
-        if (!v) break;
-        uint32_t ord = v & 0x7FFFFFFF;  // high bit flags an import by ordinal
-        uint32_t data = DataAddress(ord);
-        W32(slot, data ? data : dispatch::KernelThunkAddress(ord));
-        if (!HasExport(ord)) {
-            LOGW("boot: kernel import %u (%s) has no implementation", ord, ExportName(ord));
-            missing++;
+    if (img.is_pe) {
+        if (win32::ResolvePeImports) {
+            win32::ResolvePeImports(img, game_dir, data_dir);
+        } else {
+            LOGE("boot: PE32 image requires win32::ResolvePeImports bridge!");
         }
+    } else {
+        uint32_t missing = 0;
+        for (uint32_t slot = img.kernel_thunk;; slot += 4) {
+            uint32_t v = R32(slot);
+            if (!v) break;
+            uint32_t ord = v & 0x7FFFFFFF;  // high bit flags an import by ordinal
+            uint32_t data = DataAddress(ord);
+            W32(slot, data ? data : dispatch::KernelThunkAddress(ord));
+            if (!HasExport(ord)) {
+                LOGW("boot: kernel import %u (%s) has no implementation", ord, ExportName(ord));
+                missing++;
+            }
+        }
+        LOGI("boot: kernel imports resolved, %u missing", missing);
     }
-    LOGI("boot: kernel imports resolved, %u missing", missing);
 
     MountDefaults(game_dir, data_dir);
 

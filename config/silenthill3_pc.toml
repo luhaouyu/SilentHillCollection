@@ -1,0 +1,18 @@
+# Static recompiler configuration for Silent Hill 3 (PC, Windows PE32)
+# SHA-1 of sh3.exe: aa2aca6dba19bf510c9c2e92eefdc15e98266581 (3,338,240 bytes)
+# Recompiled using our unified x86 -> ARM64 + Vulkan 1.1+ engine (same base as SH2 & SH4)
+
+[xbe]
+path = "assets/sh3_pc/sh3.exe"
+entry = 0x00662A6E
+out = "generated/sh3_pc"
+partitions = 32
+code_sections = [".text"]
+
+[functions]
+
+[symbols]
+
+[data]
+
+[abi]

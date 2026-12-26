@@ -339,7 +339,6 @@ inline ExtractResult extract_from_bytes(std::span<const std::uint8_t> data, std:
             std::memcpy(&lo, image.data() + entry, 4);
             std::memcpy(&hi, image.data() + entry + 4u, 4);
             if (lo == 0u && hi == 0u) continue;
-            if (ps2::vu::branch_in_delay_slot(image.data(), 16383u, entry)) continue;
             out.inputs.push_back(ps2::vurecomp::Input{0u, entry, image, 1, order++});
         }
     }

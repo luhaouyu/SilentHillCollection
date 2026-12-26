@@ -926,6 +926,24 @@ std::string generate_as(const Program &p0, std::string &name, const std::vector<
     // Compiled VU0 programs yield back to the EE at these loops and resume via switch(r.tpc) on CTC2.
     std::map<std::uint32_t, std::pair<std::uint32_t, unsigned>> poll_back;
     std::set<std::uint32_t> poll_exit;  // the delay slot of the branch that leaves a 4-insn loop
+    std::set<std::uint32_t> double_branches;  // B1 pc of supported branch-in-delay-slot pairs (e.g. SH3 0x0468/0x0470)
+    std::map<std::uint32_t, std::set<std::uint32_t>> double_targets;  // T1 -> {T2} if both branches taken
+    auto is_supported_double_branch = [&](std::uint32_t pc) -> bool {
+        if (p.unit != 1) return false;
+        const std::uint32_t next = (pc + 8u) & kMask;
+        const std::uint32_t after = (pc + 16u) & kMask;
+        const std::uint32_t lo0 = word(p.code, pc), hi0 = word(p.code, pc + 4);
+        const std::uint32_t lo1 = word(p.code, next), hi1 = word(p.code, next + 4);
+        const std::uint32_t lo2 = word(p.code, after), hi2 = word(p.code, after + 4);
+        if ((hi0 & 0xC0000000u) || (hi1 & 0xC0000000u)) return false;
+        if (!ps2::vu::is_branch(lo0) || !ps2::vu::is_branch(lo1)) return false;
+        if (ps2::vu::is_jump_register(lo0) || ps2::vu::is_jump_register(lo1)) return false;
+        if (ps2::vu::links(lo0) || ps2::vu::links(lo1)) return false;
+        if (!(hi2 & 0x80000000u) && ps2::vu::is_branch(lo2)) return false;
+        const std::uint32_t t0 = ps2::vu::branch_target(lo0, pc, kMask);
+        const std::uint32_t t1 = ps2::vu::branch_target(lo1, next, kMask);
+        return in.count(next) && in.count(t0) && in.count(t1);
+    };
     for (std::uint32_t pc : pcs) {
         const std::uint32_t lo = word(p.code, pc), hi = word(p.code, pc + 4);
         if (p.unit == 0) {
@@ -939,8 +957,18 @@ std::string generate_as(const Program &p0, std::string &name, const std::vector<
         }
         Lower l;
         if (!(hi & 0x80000000u)) l = lower(lo, pc, kMask, p.unit == 0, p.unit == 1);
-        if (ps2::vu::branch_in_delay_slot(p.code.data(), kMask, pc) ||
-            ((l.jump || (l.branch && in.count(l.target & kMask))) && (word(p.code, ((pc + 8u) & kMask) + 4u) & 0x40000000u)))
+        if (ps2::vu::branch_in_delay_slot(p.code.data(), kMask, pc)) {
+            if (is_supported_double_branch(pc)) {
+                const std::uint32_t next = (pc + 8u) & kMask;
+                const std::uint32_t t0 = ps2::vu::branch_target(lo, pc, kMask);
+                const std::uint32_t t1 = ps2::vu::branch_target(word(p.code, next), next, kMask);
+                double_branches.insert(pc);
+                double_targets[t0].insert(t1);
+            } else {
+                l.supported = false;
+            }
+        }
+        if ((l.jump || (l.branch && in.count(l.target & kMask))) && (word(p.code, ((pc + 8u) & kMask) + 4u) & 0x40000000u))
             l.supported = false;
         any_status = any_status || l.reads_status;
         any_status_low = any_status_low || l.reads_status_low;
@@ -982,6 +1010,8 @@ std::string generate_as(const Program &p0, std::string &name, const std::vector<
             if (pl.jump && inside && !(phi & 0x40000000u))
                 for (std::uint32_t t : calls.back.at(prev)) s.push_back(t);
         }
+        if (const auto dit = double_targets.find(pc); dit != double_targets.end())
+            for (std::uint32_t t2 : dit->second) s.push_back(t2);
         return s;
     };
     // If a VU1 program exits via JR/JALR while MAC/STATUS/CLIP writes are still in the 4-cycle FlagPipe,
@@ -1275,6 +1305,7 @@ std::string generate_as(const Program &p0, std::string &name, const std::vector<
     if (any_exit && any_q_pipe) init_qp += "    fl.q_ready = fl.t + start.q_wait;\n";
     if (any_exit && any_p_pipe) init_qp += "    fl.p_ready = fl.t + start.p_wait;\n";
     std::string o = head + std::string(late_flags ? "    FlagPipeV fl;\n" : "    FlagPipe fl;\n") + std::string("    fl.start(r);\n    bool pend = false, pendj = false, ending = false;\n    std::uint32_t jpc = 0;\n    (void)pend;\n    (void)pendj;\n    (void)ending;\n    (void)jpc;\n") +
+                    (!double_branches.empty() ? std::string("    bool pend2 = false;\n    std::uint32_t pend2_t = 0;\n    (void)pend2;\n    (void)pend2_t;\n") : std::string()) +
                     (moved ? std::format("    auto &start = {};\n    auto &packet = start.packet;\n    (void)packet;\n    const std::uint32_t start_pc = start.pc;\n    (void)start_pc;\n    fl.t = start.cycle;\n{}    const std::uint32_t sh = (start_pc - {}u) & {}u;\n    (void)sh;\n{}",
                                          lazy ? "*start_p" : "vu::entry()", init_qp, p.entry & kMask, kMask,
                                          any_constant ? "    const std::uint8_t *const code = start.code;\n" : "")
@@ -1622,7 +1653,10 @@ std::string generate_as(const Program &p0, std::string &name, const std::vector<
                 else o += std::format("}}{}{}goto {};\n", wrap_back(pc) ? back_check() : std::string(), edge(next_pc), next_lbl);
             }
         }
-        o += std::format("{}: {{ {}{}", split_slot.count(pc) ? std::format("LF_{:04X}", pc) : label(pc), pro, qread);
+        const std::uint32_t prev = (pc - 8u) & kMask;
+        const bool is_double_slot = in.count(prev) && double_branches.count(prev);
+        o += std::format("{}: {{ {}{}{}", split_slot.count(pc) ? std::format("LF_{:04X}", pc) : label(pc),
+                         is_double_slot ? "const bool pend0 = pend; pend = false; " : "", pro, qread);
         o += body;
         if (hop_here) {
             o += "}\n";
@@ -1636,9 +1670,20 @@ std::string generate_as(const Program &p0, std::string &name, const std::vector<
             else o += std::format("{0} = vsel({0}, uv, {1}); ", shadow(u.target), lane_mask(u.mask));
         }
         if (hi & 0x40000000u) o += "ending = true; ";
+        if (is_double_slot) {
+            const Lower &pl = lowers[prev];
+            const std::uint32_t t1 = pl.target & kMask;
+            const std::uint32_t t2 = l.target & kMask;
+            o += std::format("if (pend0) {{ if (pend) {{ pend = false; pend2 = true; pend2_t = {}u; }} {}goto {}; }} ", t2, edge(t1), label(t1));
+        }
         o += "}\n";
-        const std::uint32_t prev = (pc - 8u) & kMask;
-        if (in.count(prev)) {
+        if (const auto dit = double_targets.find(pc); dit != double_targets.end()) {
+            o += "    if (pend2) { pend2 = false; switch (pend2_t) { ";
+            for (std::uint32_t t2 : dit->second)
+                o += std::format("case {}u: {}goto {}; ", t2, edge(t2), label(t2));
+            o += "default: break; } }\n";
+        }
+        if (in.count(prev) && !is_double_slot) {
             const Lower &pl = lowers[prev];
             const std::uint32_t phi = word(p.code, prev + 4);
             if (phi & 0x40000000u) {
@@ -1859,7 +1904,7 @@ Result generate_files(std::vector<Input> inputs, const fs::path &out_dir, std::u
             continue;
         }
         p.key = key;
-        if (ps2::vu::branch_in_delay_slot(p.code.data(), kMask, p.entry)) continue;
+        if (p.unit == 0 && ps2::vu::branch_in_delay_slot(p.code.data(), kMask, p.entry)) continue;
         const auto [at, fresh] = recorded_keys.emplace(std::make_pair(p.unit, p.key), programs.size());
         if (fresh) programs.push_back(std::move(p));
         else if (better_copy(p, programs[at->second])) programs[at->second] = std::move(p);
@@ -1891,7 +1936,7 @@ Result generate_files(std::vector<Input> inputs, const fs::path &out_dir, std::u
         }
         for (std::uint32_t target : targets) {
             const std::uint64_t key = key_of(programs[i].unit, programs[i].code, target);
-            if (ps2::vu::branch_in_delay_slot(programs[i].code.data(), kMask, target)) continue;
+            if (programs[i].unit == 0 && ps2::vu::branch_in_delay_slot(programs[i].code.data(), kMask, target)) continue;
             if (keys.emplace(programs[i].unit, key).second) programs.push_back(Program{key, target, programs[i].code, programs[i].unit, programs[i].order, programs[i].root, true});
         }
     }

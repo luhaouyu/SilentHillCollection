@@ -1485,7 +1485,6 @@ public:
         auto rtit = rt_pool.find(fbp);
         const std::uint64_t cur_vram_ver = vram.region_version(fbp * 32u, fbw, psm, dbx, dby, dw, dh);
         const bool use_gpu_rt = (rtit != rt_pool.end() && rtit->second.initialized &&
-                                 rtit->second.last_draw_frame + 12 >= frame_num &&
                                  rtit->second.vram_ver_at_draw == cur_vram_ver);
 
         if (use_gpu_rt) {
@@ -1495,11 +1494,22 @@ public:
             u1 = std::min(1.0f, float(dbx + dw) / float(rtit->second.logical_w));
             v1 = std::min(1.0f, float(dby + dh) / float(rtit->second.logical_h));
         } else {
-            // CPU-uploaded framebuffer (logos, FMV frames, 2D screens)
-            vram.decode_framebuffer(fbp * 32u, fbw, psm, dbx, dby, dw, dh, scratch_rgba);
-            if (upload_rgba_to_texture(scanout_tex, dw, dh, scratch_rgba.data())) {
+            // CPU-uploaded framebuffer (logos, FMV frames, 2D screens) — cached by VRAM page version!
+            if (scanout_tex.view && scanout_tex.w == dw && scanout_tex.h == dh && scanout_tex.version == cur_vram_ver) {
                 present_view = scanout_tex.view;
+            } else {
+                vram.decode_framebuffer(fbp * 32u, fbw, psm, dbx, dby, dw, dh, scratch_rgba);
+                if (upload_rgba_to_texture(scanout_tex, dw, dh, scratch_rgba.data())) {
+                    scanout_tex.version = cur_vram_ver;
+                    present_view = scanout_tex.view;
+                }
             }
+        }
+        if (frame_num == 15 || frame_num == 90 || frame_num == 300) {
+            std::fprintf(stderr, "[vk_native] f=%llu draws=%llu prims=%llu rts=%zu disp(fbp=0x%X fbw=%u psm=%u %ux%u) use_gpu=%d\n",
+                         static_cast<unsigned long long>(frame_num), static_cast<unsigned long long>(total_draws),
+                         static_cast<unsigned long long>(gif.total_primitives()), rt_pool.size(),
+                         fbp, fbw, psm, dw, dh, use_gpu_rt ? 1 : 0);
         }
 
         std::uint32_t img_idx = 0;

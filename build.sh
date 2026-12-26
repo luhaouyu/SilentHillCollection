@@ -90,6 +90,21 @@ if [ -f assets/sh3/SLUS_206.22 ]; then
         echo "=== Extracting & AOT-recompiling Silent Hill 3 VU1 microprograms ($VU_SRC) ==="
         "$TOOLS_BUILD/vurecomp" "$VU_SRC" generated/sh3_vu --elf assets/sh3/SLUS_206.22
     fi
+    if [ -f assets/sh3/iop_blocks.bin ]; then
+        mkdir -p generated/sh3_iop
+        if [ ! -x "$TOOLS_BUILD/ioprecomp" ]; then
+            echo "=== Building host PS2 ioprecomp tool ==="
+            CXX_HOST="${CXX:-clang++}"
+            command -v "$CXX_HOST" >/dev/null 2>&1 || CXX_HOST="g++"
+            "$CXX_HOST" -std=c++20 -O2 -Isdk_ps2/runtime/include \
+                sdk_ps2/recomp/ioprecomp.cpp \
+                -o "$TOOLS_BUILD/ioprecomp"
+        fi
+        if [ -z "$(ls -A generated/sh3_iop/*.cpp 2>/dev/null || true)" ]; then
+            echo "=== AOT-recompiling Silent Hill 3 IOP MIPS R3000A audio blocks -> C++ ==="
+            "$TOOLS_BUILD/ioprecomp" assets/sh3/iop_blocks.bin generated/sh3_iop
+        fi
+    fi
 fi
 
 # Ensure SDL3 sources exist BEFORE Gradle configures sourceSets

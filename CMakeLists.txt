@@ -331,10 +331,11 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
         target_compile_options(ps2vknativegs PRIVATE -O3 -ffp-contract=fast)
         target_link_libraries(ps2vknativegs PRIVATE ps2runtime dl)
 
-        # --- Statically recompiled SH3 MIPS R5900 + VU1 code ---
+        # --- Statically recompiled SH3 MIPS R5900 + VU1 + IOP AOT code ---
         file(GLOB PS2_SH3_VU_UNITS "${REPO}/generated/sh3_vu/*.cpp")
-        add_library(ps2game_sh3 STATIC ${PS2_SH3_UNITS} ${PS2_SH3_VU_UNITS})
-        target_include_directories(ps2game_sh3 PRIVATE "${PS2_GENERATED_SH3}" "${REPO}/generated/sh3_vu")
+        file(GLOB PS2_SH3_IOP_UNITS "${REPO}/generated/sh3_iop/*.cpp")
+        add_library(ps2game_sh3 STATIC ${PS2_SH3_UNITS} ${PS2_SH3_VU_UNITS} ${PS2_SH3_IOP_UNITS})
+        target_include_directories(ps2game_sh3 PRIVATE "${PS2_GENERATED_SH3}" "${REPO}/generated/sh3_vu" "${REPO}/generated/sh3_iop")
         target_link_libraries(ps2game_sh3 PUBLIC ps2runtime)
         target_compile_options(ps2game_sh3 PRIVATE -O3 -w -Wno-unused-label -Wno-unused-variable)
 
@@ -344,6 +345,9 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
         target_compile_definitions(sh3recomp PRIVATE PS2_GS_PCSX2=1 PS2_GS_VK_NATIVE=1)
         if(PS2_SH3_VU_UNITS)
             target_compile_definitions(sh3recomp PRIVATE PS2_HAS_SH3_VU=1)
+        endif()
+        if(PS2_SH3_IOP_UNITS)
+            target_compile_definitions(sh3recomp PRIVATE PS2_HAS_SH3_IOP=1)
         endif()
         target_compile_options(sh3recomp PRIVATE -O3 -w)
         target_link_libraries(sh3recomp PRIVATE

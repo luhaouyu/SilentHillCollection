@@ -1,14 +1,18 @@
 #include "iop.hpp"
 #include "kernel.hpp"
 #include "ps2/iop_live.hpp"
+#include "ps2/os.hpp"
 #include "ps2/snapshot.hpp"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <array>
+#include <fstream>
 #include <iterator>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace ps2::iop {
@@ -187,6 +191,33 @@ static_assert(sizeof(BlockHead) == kHeadOps * sizeof(BlockOp));
 
 // Live-compiled native block entries, keyed by block content hash so reloaded or reverted code still hits.
 std::unordered_map<std::uint64_t, live::NativeFn> g_native_by_hash;
+std::atomic<std::uint64_t> g_iop_interp_insns{0};
+
+void record_hot_block_to_file(std::uint32_t p, std::uint64_t hash, const std::uint32_t *words, std::uint16_t n) {
+    static const std::string rec_path = ps2::os::env("PS2_IOP_RECORD");
+    if (rec_path.empty() || !n || n > 64u) return;
+    static std::unordered_set<std::uint64_t> seen;
+    static bool loaded = false;
+    static std::ofstream out;
+    if (!loaded) {
+        loaded = true;
+        std::ifstream existing(rec_path, std::ios::binary);
+        while (existing) {
+            std::uint32_t hdr[2] = {};
+            if (!existing.read(reinterpret_cast<char *>(hdr), sizeof hdr)) break;
+            if (hdr[1] == 0 || hdr[1] > 64u) break;
+            std::uint32_t tmp[64];
+            if (!existing.read(reinterpret_cast<char *>(tmp), static_cast<std::streamsize>(hdr[1] * 4u))) break;
+            seen.insert(live::block_hash(hdr[0], tmp, static_cast<std::uint16_t>(hdr[1])));
+        }
+        out.open(rec_path, std::ios::binary | std::ios::app);
+    }
+    if (seen.size() >= 8192u || !seen.insert(hash).second || !out) return;
+    const std::uint32_t hdr[2] = {p, static_cast<std::uint32_t>(n)};
+    out.write(reinterpret_cast<const char *>(hdr), sizeof hdr);
+    out.write(reinterpret_cast<const char *>(words), static_cast<std::streamsize>(n * 4u));
+    out.flush();
+}
 
 constexpr unsigned kMaxBlock = 64;
 constexpr std::size_t kMaxArena = 1u << 22;  // 32 MB; then every block is dropped and built again when next run
@@ -225,7 +256,8 @@ void submit_hot_block(std::uint32_t at) {
     std::uint32_t words[kMaxBlock];
     const BlockOp *ops = g_arena.data() + at + kHeadOps;
     for (unsigned i = 0; i < h.n; ++i) words[i] = ops[i].w;
-    live::note_hot(h.p, h.hash, words, h.n);
+    record_hot_block_to_file(h.p, h.hash, words, h.n);
+    if (live::active()) live::note_hot(h.p, h.hash, words, h.n);
 }
 
 bool in_block(std::uint8_t op) { return op != kSyscall && op != kBreak && op != kCop0 && op != kHle && op != kBad; }
@@ -332,8 +364,9 @@ void execute(Cpu &c, std::int64_t &budget_out) {
     }();
     const char *const block_code = static_cast<const char *>(kBlockCode[0]);
     if (live::g_ready.load(std::memory_order_acquire) && !snapshot::speculating()) [[unlikely]] drain_native();
-    const bool live_on = live::active() && !snapshot::speculating();
-    const std::uint32_t hot_limit = live_on ? live::hot_threshold() : 0u;
+    static const bool record_on = !ps2::os::env("PS2_IOP_RECORD").empty();
+    const bool live_on = (live::active() || record_on) && !snapshot::speculating();
+    const std::uint32_t hot_limit = live::active() ? live::hot_threshold() : (record_on ? 32u : 0u);
     const std::uint32_t hot_window = live_on ? static_cast<std::uint32_t>(kernel::now() / live::kHotWindow) : 0u;
     ++g_epoch;  // anything may have written RAM since the last call
     std::int64_t budget = budget_out;
@@ -475,6 +508,7 @@ enter: {
         }
     }
     budget -= h.n;
+    g_iop_interp_insns.fetch_add(h.n, std::memory_order_relaxed);
     bn = h.n;
     base = next;
     bnext = next + bn * 4;
@@ -806,5 +840,16 @@ op_bad:
 #undef SIMM
 #undef BRANCH_IF
 }
+
+void register_aot_blocks(const live::CompiledBlock *table, std::uint32_t count) {
+    if (!table || !count) return;
+    g_native_by_hash.reserve(g_native_by_hash.size() + count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (table[i].fn && table[i].hash) g_native_by_hash[table[i].hash] = table[i].fn;
+    }
+}
+
+std::uint64_t interp_insns() { return g_iop_interp_insns.load(std::memory_order_relaxed); }
+std::uint64_t native_insns() { return live::g_native_run; }
 
 }

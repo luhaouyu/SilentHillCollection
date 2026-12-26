@@ -183,6 +183,8 @@ std::uint64_t vu1_interpreted_calls();
 std::uint64_t vu1_wait_fallback_calls();
 std::uint64_t vu1_handback_calls();
 std::uint32_t vu1_last_miss_pc();
+std::uint64_t iop_interp_insns();
+std::uint64_t iop_native_insns();
 void post_present();
 std::uint32_t picture_frame();  // the emulation frame of the picture render_pending is presenting now
 enum class Rendered { idle, presented, busy };

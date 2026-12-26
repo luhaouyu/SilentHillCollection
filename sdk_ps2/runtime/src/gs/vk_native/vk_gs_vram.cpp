@@ -390,6 +390,37 @@ std::uint64_t GsVram::region_version(std::uint32_t bp, std::uint32_t bw, std::ui
     return ver;
 }
 
+std::uint64_t GsVram::max_page_gen(std::uint32_t bp, std::uint32_t bw, std::uint32_t psm,
+                                   std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h) const {
+    std::uint32_t first = 0, last = 0;
+    page_range(bp, bw, psm, x, y, w, h, first, last);
+    std::uint64_t mx = 0;
+    if (first <= last) {
+        for (std::uint32_t p = first; p <= last; ++p) mx = std::max(mx, page_gen_[p]);
+    } else {
+        for (std::uint32_t p = first; p < kVramPages; ++p) mx = std::max(mx, page_gen_[p]);
+        for (std::uint32_t p = 0; p <= last; ++p) mx = std::max(mx, page_gen_[p]);
+    }
+    return mx;
+}
+
+std::uint64_t GsVram::clut_hash(std::uint64_t tex0) const {
+    const std::uint32_t psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu;
+    const bool pal8 = (psm == PSMT8 || psm == PSMT8H);
+    const bool pal4 = (psm == PSMT4 || psm == PSMT4HL || psm == PSMT4HH);
+    if (!pal8 && !pal4) return 0ull;
+    const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu;
+    const std::uint32_t csa = static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu;
+    const std::uint32_t base = pal4 ? ((csa & 15u) * 16u) : 0u;
+    const std::uint32_t n = pal4 ? 16u : 256u;
+    std::uint64_t h = 0xCBF29CE484222325ull ^ cpsm;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        h ^= clut_[(base + i) & 255u];
+        h *= 0x100000001B3ull;
+    }
+    return h ? h : 1ull;
+}
+
 std::uint64_t GsVram::texture_version(std::uint64_t tex0) const {
     const std::uint32_t tbp = static_cast<std::uint32_t>(tex0) & 0x3FFFu;
     const std::uint32_t tbw = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(tex0 >> 14) & 0x3Fu);
@@ -397,11 +428,10 @@ std::uint64_t GsVram::texture_version(std::uint64_t tex0) const {
     const std::uint32_t tw = 1u << std::min<std::uint32_t>(10u, static_cast<std::uint32_t>(tex0 >> 26) & 0xFu);
     const std::uint32_t th = 1u << std::min<std::uint32_t>(10u, static_cast<std::uint32_t>(tex0 >> 30) & 0xFu);
     std::uint64_t ver = region_version(tbp, tbw, psm, 0, 0, tw, th);
-    const bool paletted = (psm == PSMT8 || psm == PSMT4 || psm == PSMT8H || psm == PSMT4HL || psm == PSMT4HH);
-    if (paletted) {
-        ver ^= clut_gen_;
+    const std::uint64_t ch = clut_hash(tex0);
+    if (ch) {
+        ver ^= ch;
         ver *= 0x100000001B3ull;
-        ver ^= (tex0 >> 51) & 0x1FFFu;  // CPSM + CSM + CSA
     }
     return ver;
 }

@@ -269,7 +269,7 @@ struct TexCacheKey {
     std::uint32_t psm = 0;
     std::uint32_t tw = 0;
     std::uint32_t th = 0;
-    std::uint32_t clut_sig = 0;  // CPSM | (CSM<<4) | (CSA<<5) | (CBP<<10)
+    std::uint64_t clut_hash = 0;
 
     bool operator==(const TexCacheKey&) const = default;
 };
@@ -277,7 +277,7 @@ struct TexCacheKey {
 struct TexCacheKeyHash {
     std::size_t operator()(const TexCacheKey& k) const noexcept {
         std::uint64_t h = 0xCBF29CE484222325ull;
-        auto mix = [&](std::uint32_t x) {
+        auto mix = [&](std::uint64_t x) {
             h ^= x;
             h *= 0x100000001B3ull;
         };
@@ -286,7 +286,7 @@ struct TexCacheKeyHash {
         mix(k.psm);
         mix(k.tw);
         mix(k.th);
-        mix(k.clut_sig);
+        mix(k.clut_hash);
         return static_cast<std::size_t>(h);
     }
 };
@@ -314,13 +314,13 @@ struct GpuRenderTarget {
     VkImageLayout color_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     bool initialized = false;
     std::uint64_t last_draw_frame = 0;
-    std::uint64_t vram_ver_at_draw = 0;
+    std::uint64_t last_draw_gen = 0;
 };
 
 constexpr int kFramesInFlight = 2;
 constexpr VkDeviceSize kVertexRingBytes = 8u * 1024u * 1024u;   // 8 MiB per frame
 constexpr VkDeviceSize kStagingRingBytes = 16u * 1024u * 1024u; // 16 MiB per frame
-constexpr std::size_t kMaxCachedTextures = 192;
+constexpr std::size_t kMaxCachedTextures = 512;
 
 struct FrameSync {
     VkCommandPool cmd_pool = VK_NULL_HANDLE;
@@ -405,6 +405,7 @@ public:
     // Stats & scratch buffers
     std::uint64_t total_draws = 0;
     std::uint64_t total_reads = 0;
+    std::uint64_t total_tex_uploads = 0;
     double total_busy_ms = 0.0;
     double last_frame_ms = 0.0;
     std::vector<std::uint32_t> scratch_rgba;
@@ -652,11 +653,7 @@ public:
         ck.psm = psm;
         ck.tw = tw;
         ck.th = th;
-        const bool pal = (psm == PSMT8 || psm == PSMT4 || psm == PSMT8H || psm == PSMT4HL || psm == PSMT4HH);
-        if (pal) {
-            ck.clut_sig = static_cast<std::uint32_t>((key.tex0 >> 51) & 0x3FFu) |
-                          ((static_cast<std::uint32_t>(key.tex0 >> 37) & 0x3FFFu) << 10);
-        }
+        ck.clut_hash = vram.clut_hash(key.tex0);
 
         const std::uint64_t ver = vram.texture_version(key.tex0);
         auto it = tex_cache.find(ck);
@@ -683,6 +680,7 @@ public:
         if (!upload_rgba_to_texture(dst, dw, dh, scratch_rgba.data())) {
             return white_tex.view;
         }
+        ++total_tex_uploads;
         dst.version = ver;
         dst.last_used_frame = frame_num;
         return dst.view;
@@ -917,7 +915,7 @@ public:
             active_rt = rt;
         }
         rt->last_draw_frame = frame_num;
-        rt->vram_ver_at_draw = vram.region_version(key.fbp * 32u, key.fbw, key.fpsm, 0, 0, rtw, rth);
+        rt->last_draw_gen = vram.global_gen();
 
         // Build pipeline key
         PipelineKey pk{};
@@ -1484,8 +1482,10 @@ public:
 
         auto rtit = rt_pool.find(fbp);
         const std::uint64_t cur_vram_ver = vram.region_version(fbp * 32u, fbw, psm, dbx, dby, dw, dh);
+        const std::uint64_t disp_max_gen = vram.max_page_gen(fbp * 32u, fbw, psm, dbx, dby, dw, dh);
         const bool use_gpu_rt = (rtit != rt_pool.end() && rtit->second.initialized &&
-                                 rtit->second.vram_ver_at_draw == cur_vram_ver);
+                                 (rtit->second.last_draw_frame + 2 >= frame_num ||
+                                  rtit->second.last_draw_gen >= disp_max_gen));
 
         if (use_gpu_rt) {
             present_view = rtit->second.color_view;
@@ -1505,10 +1505,11 @@ public:
                 }
             }
         }
-        if (frame_num == 15 || frame_num == 90 || frame_num == 300 || frame_num == 650 || frame_num == 1000) {
-            std::fprintf(stderr, "[vk_native] f=%llu draws=%llu prims=%llu rts=%zu disp(fbp=0x%X fbw=%u psm=%u %ux%u) use_gpu=%d\n",
+        if (frame_num == 15 || (frame_num % 300 == 0)) {
+            std::fprintf(stderr, "[vk_native] f=%llu draws=%llu prims=%llu tex_up=%llu cached=%zu rts=%zu disp(fbp=0x%X fbw=%u psm=%u %ux%u) use_gpu=%d\n",
                          static_cast<unsigned long long>(frame_num), static_cast<unsigned long long>(total_draws),
-                         static_cast<unsigned long long>(gif.total_primitives()), rt_pool.size(),
+                         static_cast<unsigned long long>(gif.total_primitives()),
+                         static_cast<unsigned long long>(total_tex_uploads), tex_cache.size(), rt_pool.size(),
                          fbp, fbw, psm, dw, dh, use_gpu_rt ? 1 : 0);
         }
 

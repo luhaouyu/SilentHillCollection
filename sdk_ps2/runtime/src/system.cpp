@@ -1495,6 +1495,8 @@ std::uint64_t vu1_interpreted_calls() { return vu::interpreted_calls(); }
 std::uint64_t vu1_wait_fallback_calls() { return vu::wait_fallback_calls(); }
 std::uint64_t vu1_handback_calls() { return vu::handback_calls(); }
 std::uint32_t vu1_last_miss_pc() { return vu::last_miss_pc(); }
+std::uint64_t iop_interp_insns() { return iop::interp_insns(); }
+std::uint64_t iop_native_insns() { return iop::native_insns(); }
 
 void run_vu_thread() {
     gs::queue::role() = gs::queue::Role::Vu;

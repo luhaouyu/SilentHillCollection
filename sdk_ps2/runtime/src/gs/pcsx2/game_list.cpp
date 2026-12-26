@@ -158,6 +158,8 @@ Result set_fix(Options& gs, std::string_view name, std::string_view text, bool o
 			gs.TexturePreloading = own ? wanted : std::min(gs.TexturePreloading, wanted);
 		return result;
 	}
+	if (name == "hardwareDownloadMode")
+		return ranged(gs.HWDownloadMode, value, GSHardwareDownloadMode::Disabled);
 	if (name == "gpuPaletteConversion")
 	{
 		// 2: on if whole textures are preloaded, else as it was

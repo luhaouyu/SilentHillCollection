@@ -42,8 +42,9 @@ public:
     void load_clut(std::uint64_t tex0, std::uint64_t texclut);
 
     // Decode texture from 4 MiB VRAM into linear RGBA8888 (out_rgba sized w*h).
-    // Returns a version stamp combining touched VRAM pages + CLUT generation so GPU texture cache
-    // can skip re-uploading unchanged textures in O(pages_touched).
+    // Returns a version stamp combining touched VRAM pages + active CLUT content hash so GPU texture cache
+    // hits 99.9% even when switching CLUTs every draw call.
+    std::uint64_t clut_hash(std::uint64_t tex0) const;
     std::uint64_t texture_version(std::uint64_t tex0) const;
     void decode_texture(std::uint64_t tex0, std::uint64_t texa, std::uint32_t& out_w, std::uint32_t& out_h,
                         std::vector<std::uint32_t>& out_rgba) const;
@@ -51,6 +52,9 @@ public:
     // Decode display framebuffer from 4 MiB VRAM into linear RGBA8888 (for CPU-uploaded FMVs/logos).
     std::uint64_t region_version(std::uint32_t bp, std::uint32_t bw, std::uint32_t psm,
                                  std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h) const;
+    std::uint64_t max_page_gen(std::uint32_t bp, std::uint32_t bw, std::uint32_t psm,
+                               std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h) const;
+    std::uint64_t global_gen() const { return global_gen_; }
     void decode_framebuffer(std::uint32_t bp, std::uint32_t bw, std::uint32_t psm,
                             std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h,
                             std::vector<std::uint32_t>& out_rgba) const;

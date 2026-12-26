@@ -92,4 +92,9 @@ std::int32_t link_module(const std::vector<std::uint8_t> &data, const std::strin
 bool start_module(int id, const std::string &args, std::function<void(int, int)> done);
 void set_trace(bool modules, bool hle);
 
+namespace live { struct CompiledBlock; }
+void register_aot_blocks(const live::CompiledBlock *table, std::uint32_t count);
+std::uint64_t interp_insns();
+std::uint64_t native_insns();
+
 }

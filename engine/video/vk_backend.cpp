@@ -686,35 +686,112 @@ bool ShaderSamplesTexture(const State& s, const DrawTextures& stages) {
     return false;
 }
 
+// Frame-coherent detector for PS2->Xbox tiled/stripped full-screen 2D overlays (e.g. SH4 film grain,
+// noise grids, nightmare veil, or strip-based color filters submitted as multiple smaller draw calls).
+struct OverlayTracker {
+    struct BBox {
+        float min_x = 1e9f, max_x = -1e9f, min_y = 1e9f, max_y = -1e9f;
+        uint32_t draws = 0;
+    };
+    std::unordered_map<uint64_t, BBox> cur;
+    std::unordered_map<uint64_t, uint64_t> active;  // key -> last frame seen spanning screen
+    uint64_t frame = 0;
+
+    void NextFrame(uint64_t f, float fw, float fh) {
+        for (const auto& [k, b] : cur) {
+            if (b.draws >= 2) {
+                float sx = b.max_x - b.min_x;
+                float sy = b.max_y - b.min_y;
+                bool wide_x = (sx >= fw * 0.78f) || (b.min_x <= -0.85f && b.max_x >= 0.85f && sx <= 2.4f);
+                bool tall_y = (sy >= fh * 0.54f) || (b.min_y <= -0.54f && b.max_y >= 0.54f && sy <= 2.4f);
+                if (wide_x && tall_y) active[k] = f;
+            }
+        }
+        cur.clear();
+        for (auto it = active.begin(); it != active.end();) {
+            if (f > it->second + 8) it = active.erase(it);
+            else ++it;
+        }
+        frame = f;
+    }
+
+    bool TrackAndCheck(uint64_t key, float lo, float hi, float loy, float hiy) {
+        auto& b = cur[key];
+        b.min_x = std::min(b.min_x, lo);
+        b.max_x = std::max(b.max_x, hi);
+        b.min_y = std::min(b.min_y, loy);
+        b.max_y = std::max(b.max_y, hiy);
+        b.draws++;
+        return active.find(key) != active.end();
+    }
+};
+
 // Compute horizontal aspect scale (4:3 / display_aspect) for main-frame draws when displayed wider than 4:3.
 // Keeps both 3D cameras (true Hor+ widescreen) and 2D UI unstretched, while untextured full-screen fades
 // (including draws with stale bound textures), render-target post-process passes, and full-screen
-// alpha-blended noise/film-grain/fog overlays keep 1.0 so they cover the full widescreen frame seamlessly.
+// alpha-blended noise/film-grain/fog overlays (single-quad, multi-strip, or tiled) keep 1.0 so they cover
+// the full widescreen frame seamlessly.
 float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bool prog, uint32_t w, uint32_t h,
-              uint32_t frame_w, uint32_t frame_h, float aspect) {
+              uint32_t frame_w, uint32_t frame_h, float aspect, OverlayTracker& overlays) {
     const int aspect_mode = br::config::Current().aspect_mode;
     bool wide = aspect_mode != 0 && aspect > 1.38f;
     if (!wide || w != frame_w || h != frame_h || !(a.regs & 1)) return 1.0f;
     if (stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3]) return 1.0f;
     bool tex_used = ShaderSamplesTexture(s, stages);
-    // Scan up to 256 vertices so PS2-port multi-strip & indexed post-process overlays (SH4 film grain,
-    // nightmare blur/double-vision, DOF, and fade-to-black passes) are caught cleanly.
-    if (!prog || a.vertex_count <= 256) {
+    const uint32_t vs_insns = (prog && s.vs) ? uint32_t(s.vs->program.size() / 4) : 0;
+    const bool blend_on = s.simple[kMBlendEnable >> 2] != 0;
+    const bool z_off = (s.rs[kRsZEnable] == 0) && (s.simple[kMZWriteEnable >> 2] == 0);
+    // Detect fixed-function orthographic projection (proj[11]==0 && proj[15]==1) vs perspective (proj[11]!=0)
+    const auto& P = s.transforms[3];
+    const bool is_fixed_ortho = !prog && !a.pretransformed &&
+                                std::fabs(P[15] - 1.0f) < 1e-3f && std::fabs(P[11]) < 1e-3f &&
+                                std::fabs(P[0]) > 1e-6f && std::fabs(P[5]) > 1e-6f;
+    // Strictly 2D screen-space pipeline (XYZRHW, tiny <=8-insn NV2A 2D shader with no 3D matrix, or fixed ortho)
+    const bool is_2d_pipe = a.pretransformed || (prog && vs_insns > 0 && vs_insns <= 8) || is_fixed_ortho;
+
+    // Scan up to 4096 vertices (stride-sampled to <=128 checks) for 2D/low-Z overlays, or <=256 for general shaders.
+    if (!prog || is_2d_pipe || z_off || a.vertex_count <= 256) {
         const VertexElement& e = a.elements[0];
         const VertexBuffer& vb = a.buffers[e.buffer];
         bool is_f32 = e.format == DXGI_FORMAT_R32G32B32A32_FLOAT || e.format == DXGI_FORMAT_R32G32B32_FLOAT ||
                       e.format == DXGI_FORMAT_R32G32_FLOAT;
+        bool is_f32_4 = e.format == DXGI_FORMAT_R32G32B32A32_FLOAT;
+        bool is_f32_3 = e.format == DXGI_FORMAT_R32G32B32_FLOAT || is_f32_4;
         bool is_s16 = e.format == DXGI_FORMAT_R16G16B16A16_SINT || e.format == DXGI_FORMAT_R16G16_SINT;
         bool is_sn16 = e.format == DXGI_FORMAT_R16G16B16A16_SNORM || e.format == DXGI_FORMAT_R16G16_SNORM;
-        // Use actual available vertices in vb (indexed quads often have 4 unique verts in vb while vertex_count/indices is 6!)
         const uint32_t avail_v = vb.stride ? (vb.bytes / vb.stride) : 0;
-        const uint32_t scan_n = std::min({a.vertex_count ? a.vertex_count : avail_v, avail_v, 256u});
-        if ((is_f32 || is_s16 || is_sn16) && vb.src && vb.stride && scan_n >= 3) {
+        const uint32_t total_v = a.vertex_count ? std::min(a.vertex_count, avail_v) : avail_v;
+        if ((is_f32 || is_s16 || is_sn16) && vb.src && vb.stride && total_v >= 3 && total_v <= 4096) {
+            float ortho_wvp[16];
+            if (is_fixed_ortho) {
+                const float* W = s.transforms[256].data();
+                const float* V = s.transforms[2].data();
+                float wv[16];
+                for (int r = 0; r < 4; r++)
+                    for (int col = 0; col < 4; col++)
+                        wv[r * 4 + col] = W[r * 4] * V[col] + W[r * 4 + 1] * V[4 + col] +
+                                          W[r * 4 + 2] * V[8 + col] + W[r * 4 + 3] * V[12 + col];
+                for (int r = 0; r < 4; r++)
+                    for (int col = 0; col < 4; col++)
+                        ortho_wvp[r * 4 + col] = wv[r * 4] * P[col] + wv[r * 4 + 1] * P[4 + col] +
+                                                 wv[r * 4 + 2] * P[8 + col] + wv[r * 4 + 3] * P[12 + col];
+            }
             float lo = 1e9f, hi = -1e9f, loy = 1e9f, hiy = -1e9f;
-            for (uint32_t v = 0; v < scan_n; v++) {
-                float px = 0.0f, py = 0.0f;
+            float nlo = 1e9f, nhi = -1e9f, nloy = 1e9f, nhiy = -1e9f;
+            bool has_ndc = false;
+            const uint32_t step = std::max(1u, total_v / 128u);
+            for (uint32_t v = 0; v < total_v;) {
+                float px = 0.0f, py = 0.0f, pz = 0.0f, pw = 1.0f;
                 const uint8_t* ptr = vb.src + size_t(v) * vb.stride + e.offset;
-                if (is_f32) {
+                if (is_f32_4) {
+                    float p[4];
+                    std::memcpy(p, ptr, sizeof(p));
+                    px = p[0]; py = p[1]; pz = p[2]; pw = p[3];
+                } else if (is_f32_3) {
+                    float p[3];
+                    std::memcpy(p, ptr, sizeof(p));
+                    px = p[0]; py = p[1]; pz = p[2];
+                } else if (is_f32) {
                     float p[2];
                     std::memcpy(p, ptr, sizeof(p));
                     px = p[0]; py = p[1];
@@ -728,6 +805,22 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
                 hi = std::max(hi, px);
                 loy = std::min(loy, py);
                 hiy = std::max(hiy, py);
+                if (is_fixed_ortho) {
+                    float cx = px * ortho_wvp[0] + py * ortho_wvp[4] + pz * ortho_wvp[8] + ortho_wvp[12];
+                    float cy = px * ortho_wvp[1] + py * ortho_wvp[5] + pz * ortho_wvp[9] + ortho_wvp[13];
+                    float cw = px * ortho_wvp[3] + py * ortho_wvp[7] + pz * ortho_wvp[11] + ortho_wvp[15];
+                    if (std::fabs(cw) > 1e-5f) {
+                        nlo = std::min(nlo, cx / cw); nhi = std::max(nhi, cx / cw);
+                        nloy = std::min(nloy, cy / cw); nhiy = std::max(nhiy, cy / cw);
+                        has_ndc = true;
+                    }
+                } else if (prog && !a.pretransformed && is_f32_4 && std::fabs(pw) > 1e-4f && std::fabs(pw - 1.0f) > 1e-3f) {
+                    nlo = std::min(nlo, px / pw); nhi = std::max(nhi, px / pw);
+                    nloy = std::min(nloy, py / pw); nhiy = std::max(nhiy, py / pw);
+                    has_ndc = true;
+                }
+                if (v + step >= total_v && v != total_v - 1) v = total_v - 1;
+                else v += step;
             }
             // Account for PS2-port 512x448 virtual coordinates (512/640 = 0.80, 448/480 = 0.933)
             // as well as shader-scaled coords via c[3] or ortho matrix diagonal c[0].x / c[1].y.
@@ -740,7 +833,6 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
                 else if (cx > 1e-4f && cx < 0.02f && (hi - lo) * cx >= 1.65f && (hi - lo) * cx <= 2.4f) clip_scaled_x = true;
                 if (cy > 1.01f && cy < 4.0f) sy = cy;
                 else if (cy > 1e-4f && cy < 0.02f && (hiy - loy) * cy >= 1.65f && (hiy - loy) * cy <= 2.4f) clip_scaled_y = true;
-                // Also check standard ortho matrix scale in c[0].x / c[1].y
                 float m00 = std::fabs(s.vsc[0][0]);
                 float m11 = std::fabs(s.vsc[1][1]);
                 if (!clip_scaled_x && m00 > 1e-4f && (hi - lo) * m00 >= 1.65f && (hi - lo) * m00 <= 2.4f) clip_scaled_x = true;
@@ -748,11 +840,19 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
             }
             float span_x = (hi - lo) * sx;
             float span_y = (hiy - loy) * sy;
-            bool z_off = (s.rs[kRsZEnable] == 0) && (s.simple[kMZWriteEnable >> 2] == 0);
-            bool unit_x = z_off && (hi - lo) >= 0.90f && (hi - lo) <= 1.10f && lo >= -0.55f && hi <= 1.05f;
-            bool unit_y = z_off && (hiy - loy) >= 0.90f && (hiy - loy) <= 1.10f && loy >= -0.55f && hiy <= 1.05f;
-            bool full_x = clip_scaled_x || unit_x || (span_x >= float(w) * 0.78f) || (lo <= -0.88f && hi >= 0.88f && (hi - lo) <= 2.2f);
-            bool full_y = clip_scaled_y || unit_y || (span_y >= float(h) * 0.80f) || (loy <= -0.88f && hiy >= 0.88f && (hiy - loy) <= 2.2f);
+            bool low_z = z_off || is_2d_pipe;
+            bool unit_x = low_z && (hi - lo) >= 0.90f && (hi - lo) <= 1.10f && lo >= -0.55f && hi <= 1.05f;
+            bool unit_y = low_z && (hiy - loy) >= 0.90f && (hiy - loy) <= 1.10f && loy >= -0.55f && hiy <= 1.05f;
+            bool ndc_x = has_ndc && nlo <= -0.85f && nhi >= 0.85f && (nhi - nlo) <= 2.4f;
+            bool ndc_y = has_ndc && nloy <= -0.78f && nhiy >= 0.78f && (nhiy - nloy) <= 2.4f;
+            bool ndc_cinema_y = has_ndc && nloy <= -0.54f && nhiy >= 0.54f && (nhiy - nloy) <= 2.4f;
+            bool full_x = clip_scaled_x || unit_x || ndc_x || (span_x >= float(w) * 0.78f) ||
+                          (lo <= -0.88f && hi >= 0.88f && (hi - lo) <= 2.2f);
+            bool full_y = clip_scaled_y || unit_y || ndc_y || (span_y >= float(h) * 0.80f) ||
+                          (loy <= -0.88f && hiy >= 0.88f && (hiy - loy) <= 2.2f);
+            // Cutscene cinema-letterbox overlays span ~60-75% of screen height between the black bars
+            bool cinema_y = full_y || ndc_cinema_y || (span_y >= float(h) * 0.54f) ||
+                            (loy <= -0.54f && hiy >= 0.54f && (hiy - loy) <= 2.2f);
             if (full_x) {
                 // Solid/gradient full-screen fades, transitions, and cinema letterbox bars
                 if (!tex_used) return 1.0f;
@@ -768,12 +868,25 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
                     }
                 }
                 if (is_fmv) return 1.0f;
-                if (full_y) {
-                    // Full-screen alpha-blended film grain, nightmare veil, dream blur, ghost distortion, and fades
-                    if (s.simple[kMBlendEnable >> 2] != 0) return 1.0f;
-                    // Opaque full-screen fades using a tiny 1x1..64x64 solid/noise texture, or Fill Screen mode
-                    if (is_tiny_solid_or_noise || aspect_mode == 2) return 1.0f;
-                }
+                if (blend_on && cinema_y && (low_z || full_y)) return 1.0f;
+                if (full_y && (is_tiny_solid_or_noise || aspect_mode == 2)) return 1.0f;
+            }
+            // Multi-draw tiled/stripped 2D screen-space blended overlay tracker (PS2->Xbox film grain / noise grids)
+            if (is_2d_pipe && (blend_on || !tex_used)) {
+                uint32_t tex0_data = s.textures[0] ? mem::VirtualFromPhysical(kernel::R32(s.textures[0] + 4)) : 0u;
+                uint64_t okey = (uint64_t(tex0_data) << 32) ^ (uint64_t(stages.tex_w[0]) << 16) ^
+                                uint64_t(stages.tex_h[0]) ^ (prog && s.vs ? s.vs->hash : (is_fixed_ortho ? 0x101u : 0x202u));
+                float tlo = has_ndc ? nlo : lo * sx;
+                float thi = has_ndc ? nhi : hi * sx;
+                float tloy = has_ndc ? nloy : loy * sy;
+                float thiy = has_ndc ? nhiy : hiy * sy;
+                if (overlays.TrackAndCheck(okey, tlo, thi, tloy, thiy)) return 1.0f;
+            }
+            if (is_2d_pipe && blend_on) {
+                LOG_FIRST(24, "flatten-2d-kept: prog=%d insns=%u pre=%d ortho=%d vc=%u fmt=%u x=[%.2f..%.2f] y=[%.2f..%.2f] tex=%d(%ux%u) zen=%u zw=%u",
+                          int(prog), vs_insns, int(a.pretransformed), int(is_fixed_ortho), total_v, uint32_t(e.format),
+                          has_ndc ? nlo : lo, has_ndc ? nhi : hi, has_ndc ? nloy : loy, has_ndc ? nhiy : hiy,
+                          int(tex_used), stages.tex_w[0], stages.tex_h[0], s.rs[kRsZEnable], s.simple[kMZWriteEnable >> 2]);
             }
         }
     }
@@ -1453,6 +1566,7 @@ private:
     uint32_t guest_w_ = 640, guest_h_ = 480;
     float scale_ = 1.0f;
     Assembled asm_;
+    OverlayTracker overlays_;
     std::vector<uint8_t> tex_px_;
     std::vector<uint8_t> tex_dec_;
     std::unordered_map<uint32_t, Late> late_;
@@ -3413,7 +3527,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     FillFogConstants(s, c);
     FillCombinerConstants(s, c);
     FillTextureConstants(s, stages, c);
-    c.ext[0] = Flatten(s, a, stages, sh.prog, size.w, size.h, guest_w_, guest_h_, display_aspect);
+    c.ext[0] = Flatten(s, a, stages, sh.prog, size.w, size.h, guest_w_, guest_h_, display_aspect, overlays_);
     if (sh.fixed_transform) {
         FillTransformConstants(s, size, c, c.ext[0] > 0.0f ? c.ext[0] : 1.0f);
         FillLightConstants(s, sh.fk, c);
@@ -4040,6 +4154,7 @@ void VulkanBackend::Present(const Surface& front) {
         if (r == VK_ERROR_SURFACE_LOST_KHR) surface_lost_ = true;
     }
     presents_++;
+    overlays_.NextFrame(presents_, float(guest_w_), float(guest_h_));
     presents_seen_.store(presents_);
     frame_++;
     Frame& next = CurrentFrame();

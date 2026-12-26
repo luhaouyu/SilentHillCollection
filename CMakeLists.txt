@@ -12,6 +12,40 @@ set(REPO ${CMAKE_CURRENT_SOURCE_DIR})
 set(SDK ${REPO}/sdk)
 set(XBE_GENERATED_SH2 ${REPO}/generated/sh2 CACHE PATH "Statically recompiled SH2 default.xbe output")
 set(XBE_GENERATED_SH4 ${REPO}/generated/sh4 CACHE PATH "Statically recompiled SH4 default.xbe output")
+set(SHC_PGO_MODE "OFF" CACHE STRING "Clang PGO mode: OFF, GENERATE, or USE")
+set(SHC_PGO_DIR "${REPO}/ci/pgo" CACHE PATH "Directory containing merged <game>.profdata files for PGO USE")
+
+function(apply_shc_pgo TARGET_NAME PROFILE_NAME)
+    string(TOUPPER "${SHC_PGO_MODE}" _pgo_mode)
+    if(_pgo_mode STREQUAL "GENERATE")
+        set(_pgo_pattern "/storage/emulated/0/SilentHillCollection/pgo/${PROFILE_NAME}_%p.profraw")
+        target_compile_definitions(${TARGET_NAME} PRIVATE SHC_PGO_GENERATE=1)
+        target_compile_options(${TARGET_NAME} PRIVATE
+            "-fprofile-generate=${_pgo_pattern}"
+        )
+        get_target_property(_ttype ${TARGET_NAME} TYPE)
+        if(_ttype STREQUAL "SHARED_LIBRARY" OR _ttype STREQUAL "EXECUTABLE")
+            target_link_options(${TARGET_NAME} PRIVATE "-fprofile-generate=${_pgo_pattern}")
+        endif()
+        message(STATUS "PGO [GENERATE]: ${TARGET_NAME} -> ${_pgo_pattern}")
+    elseif(_pgo_mode STREQUAL "USE")
+        set(_profdata "${SHC_PGO_DIR}/${PROFILE_NAME}.profdata")
+        if(EXISTS "${_profdata}")
+            target_compile_options(${TARGET_NAME} PRIVATE
+                "-fprofile-use=${_profdata}"
+                -Wno-profile-instr-unprofiled
+                -Wno-profile-instr-out-of-date
+            )
+            get_target_property(_ttype ${TARGET_NAME} TYPE)
+            if(_ttype STREQUAL "SHARED_LIBRARY" OR _ttype STREQUAL "EXECUTABLE")
+                target_link_options(${TARGET_NAME} PRIVATE "-fprofile-use=${_profdata}")
+            endif()
+            message(STATUS "PGO [USE]: ${TARGET_NAME} <- ${_profdata}")
+        else()
+            message(STATUS "PGO [USE]: ${_profdata} not found, building ${TARGET_NAME} without PGO")
+        endif()
+    endif()
+endfunction()
 
 include(FetchContent)
 
@@ -92,7 +126,6 @@ function(add_sh_recomp_target TARGET_NAME GAME_MACRO CONFIG_TOML GEN_DIR)
 
     target_compile_definitions(${TARGET_NAME} PRIVATE
         ${GAME_MACRO}=1
-        XBE_VERBOSE_LOG=1
         XBE_RENDER_THREAD=1
         ENABLE_HLSL=1
     )
@@ -102,12 +135,12 @@ function(add_sh_recomp_target TARGET_NAME GAME_MACRO CONFIG_TOML GEN_DIR)
         -fsigned-char
     )
 
-    # Host & SDK sources compiled with bionic/memfd shim, -O3, and ThinLTO for minimal draw-call CPU overhead
+    # Host & SDK sources compiled with bionic/memfd shim, -O3, ThinLTO, and dead-code stripping
     set_source_files_properties(${SDK_RUNTIME_SOURCES} ${COMMON_ENGINE_SOURCES} ${EXTRA_SOURCES}
-        PROPERTIES COMPILE_OPTIONS "-include;${REPO}/engine/compat/crt_shim.h;-O3;-flto=thin;-ffunction-sections;-fdata-sections"
+        PROPERTIES COMPILE_OPTIONS "-include;${REPO}/engine/compat/crt_shim.h;-O3;-flto=thin;-fomit-frame-pointer;-ffp-contract=fast;-ffunction-sections;-fdata-sections"
     )
     set_source_files_properties(${RECOMP_SOURCES}
-        PROPERTIES COMPILE_OPTIONS "-O3;-w;-fno-strict-aliasing;-fsigned-char"
+        PROPERTIES COMPILE_OPTIONS "-O3;-w;-fno-strict-aliasing;-fsigned-char;-fomit-frame-pointer;-ffunction-sections;-fdata-sections"
     )
 
     target_link_libraries(${TARGET_NAME} PRIVATE
@@ -130,12 +163,14 @@ add_sh_recomp_target(sh2recomp SH_GAME_SH2 "${REPO}/config/silenthill2.toml" "${
     ${REPO}/engine/video/d3d_3925_ext.cpp
     ${REPO}/engine/games/sh2/game_hooks_sh2.cpp
 )
+apply_shc_pgo(sh2recomp sh2)
 
 # 2. Silent Hill 4: The Room (USA, XDK 5849)
 add_sh_recomp_target(sh4recomp SH_GAME_SH4 "${REPO}/config/silenthill4.toml" "${XBE_GENERATED_SH4}"
     ${REPO}/engine/games/sh4/sh4_ext.cpp
     ${REPO}/engine/games/sh4/game_hooks_sh4.cpp
 )
+apply_shc_pgo(sh4recomp sh4)
 
 # =============================================================================
 # 3. Silent Hill 3 (USA, PS2 SLUS-20622) — Static MIPS R5900 -> ARM64 + Vulkan GS
@@ -214,8 +249,9 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
 
         add_library(ps2runtime STATIC ${PS2_RT_SRCS} ${PS2_LIVE_HDRS})
         target_include_directories(ps2runtime PUBLIC ${PS2_SDK}/runtime/include PRIVATE ${PS2_SDK}/recomp ${PS2_SDK}/runtime/src)
-        target_compile_options(ps2runtime PRIVATE -O3 -w)
+        target_compile_options(ps2runtime PRIVATE -O3 -fomit-frame-pointer -ffunction-sections -fdata-sections -w)
         set_property(SOURCE ${PS2_SDK}/runtime/src/live_build.cpp APPEND PROPERTY COMPILE_DEFINITIONS "PS2_LIVE_DEFAULT_CXX=\"\"")
+        apply_shc_pgo(ps2runtime sh3)
 
         # --- Modular PCSX2 Hardware Vulkan GS renderer (ARM64 NEON + in-process glslang) ---
         set(GSP "${PS2_SDK}/pcsx2-gs")
@@ -313,10 +349,11 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
             ENABLE_VULKAN
         )
         target_compile_options(ps2pcsx2gs PRIVATE
-            -O3 -fno-exceptions -fno-strict-aliasing -ffp-contract=fast -w
+            -O3 -fno-exceptions -fno-strict-aliasing -ffp-contract=fast -fomit-frame-pointer -ffunction-sections -fdata-sections -w
             -include "${GSP}/pcsx2/PrecompiledHeader.h"
         )
         target_link_libraries(ps2pcsx2gs PRIVATE glslang glslang-default-resource-limits SPIRV log dl)
+        apply_shc_pgo(ps2pcsx2gs sh3)
 
         # --- Reusable Native Vulkan 1.1 PS2 GS SDK (0% PCSX2, 0% glslang, precompiled SPIR-V) ---
         add_library(ps2vknativegs STATIC
@@ -328,8 +365,9 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
             ${PS2_SDK}/runtime/include
             ${PS2_SDK}/runtime/src
         )
-        target_compile_options(ps2vknativegs PRIVATE -O3 -ffp-contract=fast)
+        target_compile_options(ps2vknativegs PRIVATE -O3 -ffp-contract=fast -fomit-frame-pointer -ffunction-sections -fdata-sections)
         target_link_libraries(ps2vknativegs PRIVATE ps2runtime dl)
+        apply_shc_pgo(ps2vknativegs sh3)
 
         # --- Statically recompiled SH3 MIPS R5900 + VU1 + IOP AOT code ---
         file(GLOB PS2_SH3_VU_UNITS "${REPO}/generated/sh3_vu/*.cpp")
@@ -337,7 +375,8 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
         add_library(ps2game_sh3 STATIC ${PS2_SH3_UNITS} ${PS2_SH3_VU_UNITS} ${PS2_SH3_IOP_UNITS})
         target_include_directories(ps2game_sh3 PRIVATE "${PS2_GENERATED_SH3}" "${REPO}/generated/sh3_vu" "${REPO}/generated/sh3_iop")
         target_link_libraries(ps2game_sh3 PUBLIC ps2runtime)
-        target_compile_options(ps2game_sh3 PRIVATE -O3 -w -Wno-unused-label -Wno-unused-variable)
+        target_compile_options(ps2game_sh3 PRIVATE -O3 -fomit-frame-pointer -ffunction-sections -fdata-sections -w -Wno-unused-label -Wno-unused-variable)
+        apply_shc_pgo(ps2game_sh3 sh3)
 
         # --- Final Android shared library libsh3recomp.so (:sh3 process) ---
         add_library(sh3recomp SHARED ${REPO}/engine/games/sh3/sh3_android.cpp)
@@ -349,11 +388,12 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
         if(PS2_SH3_IOP_UNITS)
             target_compile_definitions(sh3recomp PRIVATE PS2_HAS_SH3_IOP=1)
         endif()
-        target_compile_options(sh3recomp PRIVATE -O3 -w)
+        target_compile_options(sh3recomp PRIVATE -O3 -fomit-frame-pointer -ffunction-sections -fdata-sections -w)
         target_link_libraries(sh3recomp PRIVATE
             ps2game_sh3
             ps2runtime
-            -Wl,--whole-archive ps2pcsx2gs ps2vknativegs -Wl,--no-whole-archive
+            ps2pcsx2gs
+            ps2vknativegs
             SDL3::SDL3
             glslang
             glslang-default-resource-limits
@@ -362,6 +402,7 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
             log
             dl
         )
-        target_link_options(sh3recomp PRIVATE -Wl,-z,max-page-size=16384)
+        target_link_options(sh3recomp PRIVATE -Wl,--gc-sections -Wl,-z,max-page-size=16384)
+        apply_shc_pgo(sh3recomp sh3)
     endif()
 endif()

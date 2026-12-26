@@ -170,28 +170,44 @@ public class LiquidGlassPadView extends View {
 
     private void buildDefaultControls() {
         controls.clear();
+        String game = ProjectStorage.getActiveGame();
+        boolean isSh4 = ProjectStorage.GAME_SH4.equals(game);
 
-        // Top-Left PS4 Shoulder Buttons (IDs kept as LT/LB for saved layout.json compatibility)
-        controls.add(new Control("LT", "L2", LiquidGlassTheme.ICON_NONE, LiquidGlassTheme.PS_NONE, "", 0, 0, AN_LT,
-                0.058f, 0.125f, 0.048f, true, true, false, false, false));
-        controls.add(new Control("LB", "L1", LiquidGlassTheme.ICON_NONE, LiquidGlassTheme.PS_NONE, "", 0, 0, AN_WHITE,
-                0.145f, 0.125f, 0.042f, true, false, false, true, false));
+        // Game-specific tactical shoulder controls with custom mobile icons & action roles:
+        //   SH2 / SH3: L2 Search (Eye), L1 Step L, R1 Step R, R2 Ready/Aim (Crosshair)
+        //   SH4:       L2 View/Look (Eye), L1 Step L, R1 Step R, R2 Ready/Charge (Crosshair)
+        controls.add(new Control("LT", "L2", LiquidGlassTheme.ICON_EYE, LiquidGlassTheme.PS_NONE,
+                isSh4 ? "Look" : "Search", 0, 0, AN_LT,
+                0.088f, 0.125f, 0.044f, true, true, false, false, false));
+        controls.add(new Control("LB", "L1", LiquidGlassTheme.ICON_STEP_L, LiquidGlassTheme.PS_NONE,
+                "Step L", 0, 0, AN_WHITE,
+                0.205f, 0.125f, 0.040f, true, false, false, true, false));
 
-        // Top-Right PS4 Shoulder Buttons (IDs kept as RT/RB for saved layout.json compatibility)
-        controls.add(new Control("RT", "R2", LiquidGlassTheme.ICON_NONE, LiquidGlassTheme.PS_NONE, "", 0, 0, AN_RT,
-                0.942f, 0.125f, 0.048f, true, true, true, false, false));
-        controls.add(new Control("RB", "R1", LiquidGlassTheme.ICON_NONE, LiquidGlassTheme.PS_NONE, "", 0, 0, AN_BLACK,
-                0.855f, 0.125f, 0.042f, true, false, true, true, false));
+        controls.add(new Control("RT", "R2", LiquidGlassTheme.ICON_CROSSHAIR, LiquidGlassTheme.PS_NONE,
+                isSh4 ? "Charge" : "Ready", 0, 0, AN_RT,
+                0.912f, 0.125f, 0.044f, true, true, true, false, false));
+        controls.add(new Control("RB", "R1", LiquidGlassTheme.ICON_STEP_R, LiquidGlassTheme.PS_NONE,
+                "Step R", 0, 0, AN_BLACK,
+                0.795f, 0.125f, 0.040f, true, false, true, true, false));
 
-        // Bottom-Right Silent Hill 2 Minimalist White Face Diamond:
-        //   Y (Top) = Map, X (Left) = Run, B (Right) = Flashlight, A (Bottom) = Action
-        controls.add(new Control("Y", "Y", LiquidGlassTheme.ICON_NONE, LiquidGlassTheme.PS_NONE, "Map", 0, 0, AN_Y,
+        // Game-specific Face Diamond:
+        //   SH2 / SH3: Y = Map, X = Run, B = Flashlight, A = Action
+        //   SH4:       Y = Equip (no Map button), X = Run, B = Cancel/Evade (no Flashlight), A = Action/Attack
+        controls.add(new Control("Y", "Y",
+                isSh4 ? LiquidGlassTheme.ICON_BAG : LiquidGlassTheme.ICON_MAP,
+                LiquidGlassTheme.PS_NONE, isSh4 ? "Equip" : "Map", 0, 0, AN_Y,
                 0.845f, 0.485f, 0.072f, false, false, true, false, false));
-        controls.add(new Control("X", "X", LiquidGlassTheme.ICON_NONE, LiquidGlassTheme.PS_NONE, "Run", -1, 0, AN_X,
+        controls.add(new Control("X", "X",
+                LiquidGlassTheme.ICON_SPRINT,
+                LiquidGlassTheme.PS_NONE, "Run", -1, 0, AN_X,
                 0.772f, 0.635f, 0.072f, false, false, true, false, false));
-        controls.add(new Control("B", "B", LiquidGlassTheme.ICON_NONE, LiquidGlassTheme.PS_NONE, "Flashlight", 1, 0, AN_B,
+        controls.add(new Control("B", "B",
+                isSh4 ? LiquidGlassTheme.ICON_CANCEL : LiquidGlassTheme.ICON_FLASHLIGHT,
+                LiquidGlassTheme.PS_NONE, isSh4 ? "Cancel" : "Light", 2, 0, AN_B,
                 0.918f, 0.635f, 0.072f, false, false, true, false, false));
-        controls.add(new Control("A", "A", LiquidGlassTheme.ICON_NONE, LiquidGlassTheme.PS_NONE, "Action", 2, 0, AN_A,
+        controls.add(new Control("A", "A",
+                LiquidGlassTheme.ICON_HAND,
+                LiquidGlassTheme.PS_NONE, isSh4 ? "Attack" : "Action", 2, 0, AN_A,
                 0.845f, 0.785f, 0.072f, false, false, true, false, false));
     }
 
@@ -276,8 +292,8 @@ public class LiquidGlassPadView extends View {
         float r = k.fr * getHeight();
         if (k.shoulderPill) {
             boolean hasText = settings.showButtonHints && k.hint != null && !k.hint.isEmpty();
-            float halfH = r * 0.84f;
-            float halfW = r * (hasText ? 2.45f : 1.48f);
+            float halfH = r * 0.90f;
+            float halfW = r * (hasText ? 2.15f : 1.48f);
             out.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
         } else {
             out.set(cx - r, cy - r, cx + r, cy + r);
@@ -712,7 +728,8 @@ public class LiquidGlassPadView extends View {
                 backHalfPointer != -1, menuHalfPointer != -1, startHalfPointer != -1,
                 editMode && "BAR".equals(selectedId), opacity);
 
-        // 5. Shoulder triggers/pills & Silent Hill 2 XYBA face buttons
+        // 5. Game-specific AAA mobile shoulder triggers/pills & face buttons
+        boolean isSh4 = ProjectStorage.GAME_SH4.equals(ProjectStorage.getActiveGame());
         for (Control k : controls) {
             if (!isControlVisible(k)) continue;
             boolean pressed = k.pointerId != -1 || k.macroPulsing;
@@ -720,17 +737,21 @@ public class LiquidGlassPadView extends View {
             getControlBounds(k, rect);
             if (k.shoulderPill) {
                 String hint = (settings.showButtonHints && !k.hint.isEmpty()) ? k.hint : "";
-                LiquidGlassTheme.drawMinimalShoulderPill(c, rect, k.badge, hint,
-                        k.isTrigger, k.isRightSide, pressed, sel, opacity);
+                boolean drawnPill = useSh2Icons && sh2Atlas.drawShoulderPill(
+                        c, rect, k.badge, hint, k.iconType, k.isRightSide, pressed, sel, opacity);
+                if (!drawnPill) {
+                    LiquidGlassTheme.drawMinimalShoulderPill(c, rect, k.badge, hint, k.iconType,
+                            k.isTrigger, k.isRightSide, pressed, sel, opacity);
+                }
             } else {
                 String hint = settings.showButtonHints ? k.hint : null;
                 boolean drawn = useSh2Icons && sh2Atlas.drawFaceButton(
                         c, rect.centerX(), rect.centerY(), rect.width() * 0.5f,
-                        k.id, hint, k.hintSide, pressed, sel, opacity);
+                        k.id, hint, k.hintSide, isSh4, pressed, sel, opacity);
                 if (!drawn) {
-                    float r = rect.width() * 0.5f * (pressed ? 0.94f : 1.0f);
+                    float r = rect.width() * 0.5f * (pressed ? 0.92f : 1.0f);
                     LiquidGlassTheme.drawMinimalCircle(c, rect.centerX(), rect.centerY(), r,
-                            k.badge, LiquidGlassTheme.ICON_NONE, LiquidGlassTheme.PS_NONE, hint, k.hintSide,
+                            k.badge, k.iconType, LiquidGlassTheme.PS_NONE, hint, k.hintSide,
                             pressed, sel, opacity);
                 }
             }

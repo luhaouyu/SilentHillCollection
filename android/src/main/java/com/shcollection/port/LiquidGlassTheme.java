@@ -38,12 +38,23 @@ public final class LiquidGlassTheme {
         return (rgb & 0x00FFFFFF) | (a << 24);
     }
 
-    // Fighting action icons
+    // Action icons (AAA mobile horror vector icon set — zero allocations per frame)
     public static final int ICON_NONE = 0;
-    public static final int ICON_SHIELD = 1; // Y / △ = Guard (Tameng)
-    public static final int ICON_PUNCH = 2;  // X / □ = Punch (Pukul)
-    public static final int ICON_KICK = 3;   // A / × = Kick (Tendang)
-    public static final int ICON_BEAST = 4;  // B / ○ = Beast
+    public static final int ICON_SHIELD = 1;
+    public static final int ICON_PUNCH = 2;
+    public static final int ICON_KICK = 3;
+    public static final int ICON_BEAST = 4;
+    // Silent Hill per-game action icons
+    public static final int ICON_HAND = 5;       // Action / Interact (SH2/SH3/SH4)
+    public static final int ICON_FLASHLIGHT = 6; // Flashlight toggle (SH2/SH3)
+    public static final int ICON_SPRINT = 7;     // Run / Dash (SH2/SH3/SH4)
+    public static final int ICON_MAP = 8;        // Map (SH2/SH3)
+    public static final int ICON_CROSSHAIR = 9;  // Ready / Aim / Charge weapon (R2)
+    public static final int ICON_EYE = 10;       // Search / Look camera (L2)
+    public static final int ICON_BAG = 11;       // Equip / Inventory (SH4 Y)
+    public static final int ICON_CANCEL = 12;    // Cancel / Back / Dodge (SH4 B)
+    public static final int ICON_STEP_L = 13;    // Strafe Left (L1)
+    public static final int ICON_STEP_R = 14;    // Strafe Right (R1)
 
     // PS4 geometric face symbols (drawn with crisp vector primitives, zero font variance)
     public static final int PS_NONE = 0;
@@ -53,81 +64,179 @@ public final class LiquidGlassTheme {
     public static final int PS_CROSS = 4;    // Bottom (A)
 
     /**
+     * Deterministic zero-allocation Silent Hill organic rim grunge:
+     * Subtle dark olive moss patina + dried crimson blood smears & splatter flecks
+     * clinging organically along the outer rim of each mobile button.
+     */
+    public static void drawSilentHillRimGrunge(Canvas c, float cx, float cy, float r,
+                                               int seed, boolean pressed, float opacity) {
+        // 1. Subtle moss/grime patina cluster hugging one rim arc
+        double mossBase = ((seed * 137) % 360) * Math.PI / 180.0;
+        for (int i = 0; i < 6; i++) {
+            double ang = mossBase + (i - 2.5) * 0.24;
+            float dist = r * (0.93f + ((seed + i * 19) % 10) * 0.012f);
+            float mx = cx + (float) Math.cos(ang) * dist;
+            float my = cy + (float) Math.sin(ang) * dist;
+            float mr = r * (0.045f + ((seed + i * 7) % 5) * 0.015f);
+            int mossRgb = (i % 2 == 0) ? 0x2F4A37 : 0x46634D;
+            fill.setColor(withAlpha(mossRgb, Math.round((pressed ? 0x99 : 0xB8) * opacity)));
+            c.drawCircle(mx, my, mr, fill);
+        }
+        // Thin mossy rim wisp arc
+        tmp.set(cx - r * 1.01f, cy - r * 1.01f, cx + r * 1.01f, cy + r * 1.01f);
+        stroke.setStrokeWidth(Math.max(1.8f, r * 0.055f));
+        stroke.setColor(withAlpha(0x3B5943, Math.round(0xA6 * opacity)));
+        c.drawArc(tmp, (float) Math.toDegrees(mossBase) - 24f, 48f, false, stroke);
+
+        // 2. Dried crimson blood smear + organic micro-splatters on opposite rim side
+        double bloodBase = mossBase + Math.PI * 0.85;
+        stroke.setStrokeWidth(Math.max(2.0f, r * 0.062f));
+        stroke.setColor(withAlpha(pressed ? 0xDC2626 : 0x8F181D, Math.round((pressed ? 0xD8 : 0xB8) * opacity)));
+        c.drawArc(tmp, (float) Math.toDegrees(bloodBase) - 28f, 56f, false, stroke);
+
+        for (int i = 0; i < 7; i++) {
+            double ang = bloodBase + (i - 3.0) * 0.22;
+            float dist = r * (0.95f + ((seed * 3 + i * 13) % 12) * 0.016f);
+            float bx = cx + (float) Math.cos(ang) * dist;
+            float by = cy + (float) Math.sin(ang) * dist;
+            float br = r * (0.032f + ((seed + i * 11) % 5) * 0.014f);
+            int bloodRgb = (i % 3 == 0) ? 0xB91C1C : 0x701116;
+            fill.setColor(withAlpha(bloodRgb, Math.round((pressed ? 0xD4 : 0xB0) * opacity)));
+            c.drawCircle(bx, by, br, fill);
+        }
+        // Tiny downward crimson drip streak clinging to bottom rim edge
+        double dripAng = bloodBase + 0.15;
+        float dx = cx + (float) Math.cos(dripAng) * r * 0.99f;
+        float dy = cy + (float) Math.sin(dripAng) * r * 0.99f;
+        stroke.setStrokeWidth(Math.max(1.4f, r * 0.038f));
+        stroke.setColor(withAlpha(pressed ? 0xEF4444 : 0x991B1B, Math.round(0xB8 * opacity)));
+        c.drawLine(dx, dy, dx, dy + r * 0.14f, stroke);
+        fill.setColor(withAlpha(pressed ? 0xEF4444 : 0x991B1B, Math.round(0xC0 * opacity)));
+        c.drawCircle(dx, dy + r * 0.15f, r * 0.034f, fill);
+    }
+
+    /**
      * Minimalist hollow translucent PS4 circular face button with double-hairline rim,
-     * crisp fighting icon (Pukul / Tendang / Guard / Beast), and vector PS4 symbol (△ □ ○ ×).
+     * Silent Hill weathered moss & dried-blood rim patina, and crisp vector icons.
      */
     public static void drawMinimalCircle(Canvas c, float cx, float cy, float r,
                                          String mainText, int iconType, int psSymbol,
                                          String subHint, int hintSide,
                                          boolean pressed, boolean selectedForEdit, float opacity) {
-        // Subtle outer glow halo when pressed
+        // Subtle outer crimson glow halo when pressed (AAA mobile game feedback)
         if (pressed) {
-            fill.setColor(withAlpha(0xFFFFFF, Math.round(0x22 * opacity)));
-            c.drawCircle(cx, cy, r * 1.12f, fill);
+            fill.setColor(withAlpha(0xEF4444, Math.round(0x2A * opacity)));
+            c.drawCircle(cx, cy, r * 1.15f, fill);
+            fill.setColor(withAlpha(0xEF4444, Math.round(0x1E * opacity)));
+            c.drawCircle(cx, cy, r * 1.07f, fill);
         }
 
-        // Ultra-translucent hollow body (lets gameplay shine cleanly through)
-        fill.setColor(withAlpha(pressed ? 0xFFFFFF : 0x090C12, Math.round((pressed ? 0x3A : 0x26) * opacity)));
+        // Layered weathered obsidian-iron mobile glass disc
+        fill.setColor(withAlpha(pressed ? 0x2B0C10 : 0x0B0D12, Math.round((pressed ? 0xD8 : 0xB4) * opacity)));
         c.drawCircle(cx, cy, r, fill);
 
-        // Subtle inner double-ring wireframe accent (matching minimalist reference UI)
-        stroke.setStrokeWidth(Math.max(1.0f, r * 0.028f));
-        stroke.setColor(withAlpha(0xFFFFFF, Math.round((pressed ? 0x62 : 0x2C) * opacity)));
-        c.drawCircle(cx, cy, r * 0.87f, stroke);
+        // Inner dark metallic bevel shade
+        stroke.setStrokeWidth(Math.max(1.6f, r * 0.055f));
+        stroke.setColor(withAlpha(0x000000, Math.round(0x55 * opacity)));
+        c.drawCircle(cx, cy, r * 0.92f, stroke);
 
-        // Crisp outer hairline border
-        stroke.setStrokeWidth(Math.max(1.5f, r * (selectedForEdit ? 0.075f : 0.044f)));
+        // Top specular rim arc (tactile 3D mobile button sheen)
+        tmp.set(cx - r * 0.86f, cy - r * 0.86f, cx + r * 0.86f, cy + r * 0.86f);
+        stroke.setStrokeWidth(Math.max(1.2f, r * 0.044f));
+        stroke.setColor(withAlpha(0xFFFFFF, Math.round((pressed ? 0x82 : 0x42) * opacity)));
+        c.drawArc(tmp, -155f, 130f, false, stroke);
+
+        // Inner precision ring
+        stroke.setStrokeWidth(Math.max(1.0f, r * 0.026f));
+        stroke.setColor(withAlpha(pressed ? 0xFCA5A5 : 0xCBD5E1, Math.round((pressed ? 0x88 : 0x38) * opacity)));
+        c.drawCircle(cx, cy, r * 0.82f, stroke);
+
+        // Crisp outer border (crimson highlight on press, gold in layout editor)
+        stroke.setStrokeWidth(Math.max(1.8f, r * (selectedForEdit ? 0.082f : (pressed ? 0.060f : 0.048f))));
         stroke.setColor(selectedForEdit ? 0xFFFFD43B
-                : withAlpha(0xFFFFFF, Math.round((pressed ? 0xFF : 0xA8) * opacity)));
+                : withAlpha(pressed ? 0xEF4444 : 0xE2E8F0, Math.round((pressed ? 0xFF : 0xC0) * opacity)));
         c.drawCircle(cx, cy, r, stroke);
 
-        int fg = withAlpha(0xFFFFFF, Math.round((pressed ? 0xFF : 0xEA) * opacity));
+        // Silent Hill organic moss + dried blood rim accents
+        int seed = (mainText != null ? mainText.hashCode() : 17) + iconType * 31;
+        drawSilentHillRimGrunge(c, cx, cy, r, Math.abs(seed) + 1, pressed, opacity);
+
+        int fg = withAlpha(pressed ? 0xFFFEE2E2 : 0xFFF8FAFC, Math.round((pressed ? 0xFF : 0xF2) * opacity));
         if (iconType != ICON_NONE) {
-            // Fighting icon centered slightly above midpoint, vector PS4 symbol neatly below
-            float iconCy = psSymbol != PS_NONE ? (cy - r * 0.14f) : cy;
-            drawActionIcon(c, cx, iconCy, r * 0.40f, iconType, fg);
+            float iconCy = (mainText != null && !mainText.isEmpty()) ? (cy - r * 0.12f) : cy;
+            drawActionIcon(c, cx, iconCy, r * 0.42f, iconType, fg);
 
             if (psSymbol != PS_NONE) {
                 int symColor = withAlpha(0xE2E8F0, Math.round((pressed ? 0xFF : 0xB8) * opacity));
                 drawPsSymbol(c, cx, cy + r * 0.54f, r * 0.165f, psSymbol, symColor);
             } else if (mainText != null && !mainText.isEmpty()) {
-                text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                text.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
                 text.setTextAlign(Paint.Align.CENTER);
-                float lts = r * 0.28f;
+                float lts = r * 0.24f;
                 text.setTextSize(lts);
-                text.setColor(withAlpha(0xE2E8F0, Math.round((pressed ? 0xFF : 0xB8) * opacity)));
-                c.drawText(mainText, cx, cy + r * 0.66f, text);
+                text.setColor(withAlpha(pressed ? 0xFCA5A5 : 0xCBD5E1, Math.round((pressed ? 0xFF : 0xB8) * opacity)));
+                c.drawText(mainText, cx, cy + r * 0.64f, text);
             }
         } else {
-            text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            text.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             text.setTextAlign(Paint.Align.CENTER);
-            float ts = r * (mainText.length() > 2 ? 0.52f : 0.72f);
+            float ts = r * (mainText.length() > 2 ? 0.48f : 0.68f);
             text.setTextSize(ts);
             text.setColor(fg);
             c.drawText(mainText, cx, cy + ts * 0.35f, text);
         }
 
-        // Optional subtle action label outside the button (-1 left, 0 top, 1 right, 2 bottom)
+        // Sleek dark pill action caption outside the button (-1 left, 0 top, 1 right, 2 bottom)
         if (subHint != null && !subHint.isEmpty()) {
-            text.setTypeface(Typeface.DEFAULT);
-            float hs = r * 0.28f;
-            text.setTextSize(hs);
-            text.setColor(withAlpha(0xF1F5F9, Math.round(0xB4 * opacity)));
-            if (hintSide < 0) {
-                text.setTextAlign(Paint.Align.RIGHT);
-                c.drawText(subHint, cx - r * 1.16f, cy + hs * 0.35f, text);
-            } else if (hintSide == 1) {
-                text.setTextAlign(Paint.Align.LEFT);
-                c.drawText(subHint, cx + r * 1.16f, cy + hs * 0.35f, text);
-            } else if (hintSide == 2) {
-                text.setTextAlign(Paint.Align.CENTER);
-                c.drawText(subHint, cx, cy + r * 1.34f, text);
-            } else {
-                text.setTextAlign(Paint.Align.CENTER);
-                c.drawText(subHint, cx, cy - r * 1.14f, text);
-            }
-            text.setTextAlign(Paint.Align.CENTER);
+            drawHintPill(c, cx, cy, r, subHint, hintSide, pressed, opacity);
         }
+    }
+
+    public static void drawHintPill(Canvas c, float cx, float cy, float r,
+                                    String subHint, int hintSide, boolean pressed, float opacity) {
+        if (subHint == null || subHint.isEmpty()) return;
+        text.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        text.setTextAlign(Paint.Align.CENTER);
+        float hs = Math.max(10f, r * 0.255f);
+        text.setTextSize(hs);
+        float tw = text.measureText(subHint);
+        float padX = hs * 0.55f;
+        float padY = hs * 0.28f;
+        float pillW = tw + padX * 2f;
+        float pillH = hs + padY * 2f;
+
+        float px, py;
+        if (hintSide < 0) {
+            px = cx - r * 1.14f - pillW * 0.5f;
+            py = cy;
+        } else if (hintSide == 1) {
+            px = cx + r * 1.14f + pillW * 0.5f;
+            py = cy;
+        } else if (hintSide == 2) {
+            px = cx;
+            py = cy + r * 1.16f + pillH * 0.5f;
+        } else {
+            px = cx;
+            py = cy - r * 1.14f - pillH * 0.5f;
+        }
+        // Clamp pill inside screen bounds so edge labels (e.g. Flashlight) never clip offscreen
+        float margin = Math.max(8f, hs * 0.5f);
+        int cw = c.getWidth();
+        int ch = c.getHeight();
+        if (cw > 0) {
+            px = Math.max(pillW * 0.5f + margin, Math.min(cw - pillW * 0.5f - margin, px));
+        }
+        if (ch > 0) {
+            py = Math.max(pillH * 0.5f + margin, Math.min(ch - pillH * 0.5f - margin, py));
+        }
+        tmp.set(px - pillW * 0.5f, py - pillH * 0.5f, px + pillW * 0.5f, py + pillH * 0.5f);
+        fill.setColor(withAlpha(pressed ? 0x7F1D1D : 0x090C12, Math.round((pressed ? 0xCC : 0x9E) * opacity)));
+        c.drawRoundRect(tmp, pillH * 0.5f, pillH * 0.5f, fill);
+        stroke.setStrokeWidth(Math.max(1f, hs * 0.09f));
+        stroke.setColor(withAlpha(pressed ? 0xFCA5A5 : 0xFFFFFF, Math.round((pressed ? 0xCC : 0x3A) * opacity)));
+        c.drawRoundRect(tmp, pillH * 0.5f, pillH * 0.5f, stroke);
+        text.setColor(withAlpha(pressed ? 0xFFFFFF : 0xF1F5F9, Math.round((pressed ? 0xFF : 0xDE) * opacity)));
+        c.drawText(subHint, px, py + hs * 0.35f, text);
     }
 
     /**
@@ -162,6 +271,10 @@ public final class LiquidGlassTheme {
      *  - ICON_KICK:   Tendangan / Kick
      *  - ICON_BEAST:  Cakar / Beast
      */
+    public static void drawPublicActionIcon(Canvas c, float cx, float cy, float s, int iconType, int color) {
+        drawActionIcon(c, cx, cy, s, iconType, color);
+    }
+
     private static void drawActionIcon(Canvas c, float cx, float cy, float s, int iconType, int color) {
         fill.setColor(color);
         stroke.setColor(color);
@@ -217,100 +330,223 @@ public final class LiquidGlassTheme {
             c.drawCircle(cx - s * 0.21f, cy - s * 0.48f, tr * 1.05f, stroke);
             c.drawCircle(cx + s * 0.21f, cy - s * 0.48f, tr * 1.05f, stroke);
             c.drawCircle(cx + s * 0.56f, cy - s * 0.14f, tr, stroke);
+        } else if (iconType == ICON_HAND) {
+            // Open Interact Hand (Action)
+            stroke.setStrokeWidth(Math.max(1.6f, s * 0.14f));
+            tmp.set(cx - s * 0.44f, cy - s * 0.04f, cx + s * 0.44f, cy + s * 0.72f);
+            c.drawRoundRect(tmp, s * 0.22f, s * 0.22f, stroke);
+            c.drawLine(cx - s * 0.32f, cy - s * 0.06f, cx - s * 0.32f, cy - s * 0.62f, stroke);
+            c.drawLine(cx - s * 0.08f, cy - s * 0.06f, cx - s * 0.08f, cy - s * 0.78f, stroke);
+            c.drawLine(cx + s * 0.16f, cy - s * 0.06f, cx + s * 0.16f, cy - s * 0.72f, stroke);
+            c.drawLine(cx + s * 0.38f, cy + s * 0.02f, cx + s * 0.42f, cy - s * 0.48f, stroke);
+            c.drawLine(cx - s * 0.44f, cy + s * 0.34f, cx - s * 0.72f, cy + s * 0.04f, stroke);
+        } else if (iconType == ICON_FLASHLIGHT) {
+            // Tactical Flashlight + Beam Rays
+            stroke.setStrokeWidth(Math.max(1.6f, s * 0.15f));
+            path.reset();
+            path.moveTo(cx - s * 0.68f, cy + s * 0.52f);
+            path.lineTo(cx - s * 0.05f, cy - s * 0.12f);
+            path.lineTo(cx + s * 0.26f, cy - s * 0.26f);
+            path.lineTo(cx + s * 0.44f, cy - s * 0.08f);
+            path.lineTo(cx + s * 0.22f, cy + s * 0.20f);
+            path.lineTo(cx - s * 0.46f, cy + s * 0.74f);
+            path.close();
+            c.drawPath(path, stroke);
+            stroke.setStrokeWidth(Math.max(1.3f, s * 0.11f));
+            c.drawLine(cx + s * 0.36f, cy - s * 0.44f, cx + s * 0.64f, cy - s * 0.72f, stroke);
+            c.drawLine(cx + s * 0.54f, cy - s * 0.22f, cx + s * 0.86f, cy - s * 0.32f, stroke);
+            c.drawLine(cx + s * 0.48f, cy + s * 0.06f, cx + s * 0.78f, cy + s * 0.12f, stroke);
+        } else if (iconType == ICON_SPRINT) {
+            // Running Figure / Dash Silhouette
+            stroke.setStrokeWidth(Math.max(1.8f, s * 0.16f));
+            c.drawCircle(cx + s * 0.22f, cy - s * 0.64f, s * 0.18f, stroke);
+            path.reset();
+            path.moveTo(cx + s * 0.10f, cy - s * 0.40f);
+            path.lineTo(cx - s * 0.10f, cy + s * 0.10f);
+            path.lineTo(cx + s * 0.36f, cy + s * 0.34f);
+            path.lineTo(cx + s * 0.24f, cy + s * 0.76f);
+            c.drawPath(path, stroke);
+            path.reset();
+            path.moveTo(cx - s * 0.10f, cy + s * 0.10f);
+            path.lineTo(cx - s * 0.46f, cy + s * 0.42f);
+            path.lineTo(cx - s * 0.66f, cy + s * 0.70f);
+            c.drawPath(path, stroke);
+            c.drawLine(cx - s * 0.40f, cy - s * 0.16f, cx + s * 0.56f, cy - s * 0.18f, stroke);
+        } else if (iconType == ICON_MAP) {
+            // Folded Survival Map + X Mark
+            stroke.setStrokeWidth(Math.max(1.6f, s * 0.14f));
+            path.reset();
+            path.moveTo(cx - s * 0.72f, cy - s * 0.46f);
+            path.lineTo(cx - s * 0.24f, cy - s * 0.64f);
+            path.lineTo(cx + s * 0.24f, cy - s * 0.46f);
+            path.lineTo(cx + s * 0.72f, cy - s * 0.64f);
+            path.lineTo(cx + s * 0.72f, cy + s * 0.48f);
+            path.lineTo(cx + s * 0.24f, cy + s * 0.66f);
+            path.lineTo(cx - s * 0.24f, cy + s * 0.48f);
+            path.lineTo(cx - s * 0.72f, cy + s * 0.66f);
+            path.close();
+            c.drawPath(path, stroke);
+            c.drawLine(cx - s * 0.24f, cy - s * 0.62f, cx - s * 0.24f, cy + s * 0.46f, stroke);
+            c.drawLine(cx + s * 0.24f, cy - s * 0.44f, cx + s * 0.24f, cy + s * 0.64f, stroke);
+        } else if (iconType == ICON_CROSSHAIR) {
+            // Weapon Aim / Ready Reticle (R2)
+            stroke.setStrokeWidth(Math.max(1.6f, s * 0.15f));
+            c.drawCircle(cx, cy, s * 0.56f, stroke);
+            c.drawCircle(cx, cy, s * 0.14f, fill);
+            c.drawLine(cx, cy - s * 0.88f, cx, cy - s * 0.34f, stroke);
+            c.drawLine(cx, cy + s * 0.34f, cx, cy + s * 0.88f, stroke);
+            c.drawLine(cx - s * 0.88f, cy, cx - s * 0.34f, cy, stroke);
+            c.drawLine(cx + s * 0.34f, cy, cx + s * 0.88f, cy, stroke);
+        } else if (iconType == ICON_EYE) {
+            // Search / Camera Look Eye (L2)
+            stroke.setStrokeWidth(Math.max(1.6f, s * 0.15f));
+            path.reset();
+            path.moveTo(cx - s * 0.82f, cy);
+            path.quadTo(cx, cy - s * 0.72f, cx + s * 0.82f, cy);
+            path.quadTo(cx, cy + s * 0.72f, cx - s * 0.82f, cy);
+            path.close();
+            c.drawPath(path, stroke);
+            c.drawCircle(cx, cy, s * 0.24f, stroke);
+            c.drawCircle(cx, cy, s * 0.10f, fill);
+        } else if (iconType == ICON_BAG) {
+            // SH4 Equip / Inventory Bag (Y)
+            stroke.setStrokeWidth(Math.max(1.6f, s * 0.15f));
+            tmp.set(cx - s * 0.64f, cy - s * 0.24f, cx + s * 0.64f, cy + s * 0.66f);
+            c.drawRoundRect(tmp, s * 0.16f, s * 0.16f, stroke);
+            tmp.set(cx - s * 0.32f, cy - s * 0.66f, cx + s * 0.32f, cy - s * 0.04f);
+            c.drawArc(tmp, 180f, 180f, false, stroke);
+            c.drawLine(cx - s * 0.60f, cy + s * 0.12f, cx + s * 0.60f, cy + s * 0.12f, stroke);
+            c.drawCircle(cx, cy + s * 0.12f, s * 0.11f, fill);
+        } else if (iconType == ICON_CANCEL) {
+            // SH4 Cancel / Evade Back Arrow (B)
+            stroke.setStrokeWidth(Math.max(1.8f, s * 0.17f));
+            path.reset();
+            path.moveTo(cx - s * 0.12f, cy - s * 0.56f);
+            path.lineTo(cx - s * 0.64f, cy - s * 0.10f);
+            path.lineTo(cx - s * 0.12f, cy + s * 0.36f);
+            c.drawPath(path, stroke);
+            path.reset();
+            path.moveTo(cx - s * 0.58f, cy - s * 0.10f);
+            path.lineTo(cx + s * 0.26f, cy - s * 0.10f);
+            path.quadTo(cx + s * 0.68f, cy - s * 0.10f, cx + s * 0.68f, cy + s * 0.34f);
+            path.quadTo(cx + s * 0.68f, cy + s * 0.64f, cx + s * 0.24f, cy + s * 0.64f);
+            c.drawPath(path, stroke);
+        } else if (iconType == ICON_STEP_L || iconType == ICON_STEP_R) {
+            // Sidestep Chevron (L1 / R1)
+            float dir = (iconType == ICON_STEP_L) ? -1f : 1f;
+            stroke.setStrokeWidth(Math.max(1.6f, s * 0.17f));
+            path.reset();
+            path.moveTo(cx - dir * s * 0.20f, cy - s * 0.52f);
+            path.lineTo(cx + dir * s * 0.36f, cy);
+            path.lineTo(cx - dir * s * 0.20f, cy + s * 0.52f);
+            c.drawPath(path, stroke);
+            c.drawLine(cx - dir * s * 0.56f, cy, cx + dir * s * 0.26f, cy, stroke);
         }
     }
 
     /**
-     * Minimalist PS4 translucent outlined shoulder/trigger button (L2 / L1 / R2 / R1).
-     * Matches the clean wireframe trigger look from the reference screenshot.
+     * AAA Mobile tactical shoulder/trigger button (L2 / L1 / R2 / R1) with optional action icon & hint.
      */
     public static void drawMinimalShoulderPill(Canvas c, RectF bounds, String badge, String label,
+                                               boolean isTrigger, boolean isRightSide,
+                                               boolean pressed, boolean selectedForEdit, float opacity) {
+        drawMinimalShoulderPill(c, bounds, badge, label, ICON_NONE, isTrigger, isRightSide, pressed, selectedForEdit, opacity);
+    }
+
+    public static void drawMinimalShoulderPill(Canvas c, RectF bounds, String badge, String label, int iconType,
                                                boolean isTrigger, boolean isRightSide,
                                                boolean pressed, boolean selectedForEdit, float opacity) {
         float h = bounds.height();
         float corner = h * 0.5f;
 
-        if (isTrigger && (label == null || label.isEmpty())) {
-            // Ergonomic translucent trigger contour (matching reference L / R shape)
-            float l = bounds.left, t = bounds.top, r = bounds.right, b = bounds.bottom;
-            float w = r - l;
-            path.reset();
-            if (!isRightSide) {
-                // L2: slightly taller outer-left, sleekly tapered inner-right
-                path.moveTo(l + h * 0.45f, t);
-                path.lineTo(r - h * 0.42f, t + h * 0.10f);
-                path.quadTo(r, t + h * 0.15f, r, t + h * 0.52f);
-                path.quadTo(r, b - h * 0.06f, r - h * 0.44f, b - h * 0.04f);
-                path.lineTo(l + h * 0.48f, b);
-                path.quadTo(l, b, l, t + h * 0.50f);
-                path.quadTo(l, t, l + h * 0.45f, t);
-            } else {
-                // R2: mirrored cleanly
-                path.moveTo(r - h * 0.45f, t);
-                path.lineTo(l + h * 0.42f, t + h * 0.10f);
-                path.quadTo(l, t + h * 0.15f, l, t + h * 0.52f);
-                path.quadTo(l, b - h * 0.06f, l + h * 0.44f, b - h * 0.04f);
-                path.lineTo(r - h * 0.48f, b);
-                path.quadTo(r, b, r, t + h * 0.50f);
-                path.quadTo(r, t, r - h * 0.45f, t);
-            }
-            path.close();
-
-            fill.setColor(withAlpha(pressed ? 0xFFFFFF : 0x090C12, Math.round((pressed ? 0x3A : 0x22) * opacity)));
-            c.drawPath(path, fill);
-
-            stroke.setStrokeWidth(Math.max(1.5f, h * (selectedForEdit ? 0.08f : 0.045f)));
-            stroke.setColor(selectedForEdit ? 0xFFFFD43B
-                    : withAlpha(0xFFFFFF, Math.round((pressed ? 0xFF : 0xA2) * opacity)));
-            c.drawPath(path, stroke);
-
-            float ts = Math.min(h * 0.46f, w * 0.34f);
-            text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            text.setTextAlign(Paint.Align.CENTER);
-            text.setTextSize(ts);
-            text.setColor(withAlpha(0xFFFFFF, Math.round((pressed ? 0xFF : 0xE6) * opacity)));
-            c.drawText(badge, bounds.centerX(), bounds.centerY() + ts * 0.35f, text);
-            return;
+        // Subtle crimson press glow behind tactical shoulder
+        if (pressed) {
+            tmp.set(bounds.left - h * 0.10f, bounds.top - h * 0.10f, bounds.right + h * 0.10f, bounds.bottom + h * 0.10f);
+            fill.setColor(withAlpha(0xEF4444, Math.round(0x3A * opacity)));
+            c.drawRoundRect(tmp, corner * 1.15f, corner * 1.15f, fill);
         }
 
-        // Compact translucent outlined pill (L1 / R1 or optional macro pills)
-        fill.setColor(withAlpha(pressed ? 0xFFFFFF : 0x090C12, Math.round((pressed ? 0x3A : 0x22) * opacity)));
+        fill.setColor(withAlpha(pressed ? 0x2B0C10 : 0x0A0D14, Math.round((pressed ? 0xD2 : 0x9A) * opacity)));
         c.drawRoundRect(bounds, corner, corner, fill);
 
-        stroke.setStrokeWidth(Math.max(1.4f, h * (selectedForEdit ? 0.08f : 0.045f)));
+        // Top specular bevel hairline
+        stroke.setStrokeWidth(Math.max(1.0f, h * 0.032f));
+        stroke.setColor(withAlpha(0xFFFFFF, Math.round((pressed ? 0x7A : 0x36) * opacity)));
+        c.drawLine(bounds.left + corner * 0.7f, bounds.top + h * 0.10f,
+                   bounds.right - corner * 0.7f, bounds.top + h * 0.10f, stroke);
+
+        stroke.setStrokeWidth(Math.max(1.6f, h * (selectedForEdit ? 0.085f : (pressed ? 0.062f : 0.048f))));
         stroke.setColor(selectedForEdit ? 0xFFFFD43B
-                : withAlpha(0xFFFFFF, Math.round((pressed ? 0xFF : 0x98) * opacity)));
+                : withAlpha(pressed ? 0xEF4444 : 0xE2E8F0, Math.round((pressed ? 0xFF : 0xB8) * opacity)));
         c.drawRoundRect(bounds, corner, corner, stroke);
 
-        if (label == null || label.isEmpty()) {
-            float ts = h * 0.44f;
-            text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        // Subtle Silent Hill moss & dried-blood patina flecks on shoulder capsule ends
+        float mossX = isRightSide ? (bounds.left + corner * 0.42f) : (bounds.right - corner * 0.42f);
+        fill.setColor(withAlpha(0x3B5943, Math.round(0xA4 * opacity)));
+        c.drawCircle(mossX, bounds.top + h * 0.14f, h * 0.085f, fill);
+        c.drawCircle(mossX + (isRightSide ? h * 0.10f : -h * 0.10f), bounds.top + h * 0.08f, h * 0.055f, fill);
+        float bloodX = isRightSide ? (bounds.right - corner * 0.36f) : (bounds.left + corner * 0.36f);
+        fill.setColor(withAlpha(pressed ? 0xDC2626 : 0x8F181D, Math.round(0xB8 * opacity)));
+        c.drawCircle(bloodX, bounds.bottom - h * 0.10f, h * 0.075f, fill);
+        c.drawCircle(bloodX + (isRightSide ? -h * 0.10f : h * 0.10f), bounds.bottom - h * 0.04f, h * 0.048f, fill);
+
+        int fg = withAlpha(pressed ? 0xFFFEE2E2 : 0xFFF8FAFC, Math.round((pressed ? 0xFF : 0xEE) * opacity));
+        if (iconType != ICON_NONE && label != null && !label.isEmpty()) {
+            // AAA Mobile pill layout: [Icon] [Action Label] + tiny L2/R2 tag
+            float iconR = h * 0.28f;
+            float iconX = bounds.left + h * 0.52f;
+            drawActionIcon(c, iconX, bounds.centerY(), iconR, iconType, fg);
+            text.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            text.setTextAlign(Paint.Align.LEFT);
+            float lts = h * 0.34f;
+            text.setTextSize(lts);
+            text.setColor(fg);
+            c.drawText(label, iconX + iconR * 1.45f, bounds.centerY() + lts * 0.35f, text);
             text.setTextAlign(Paint.Align.CENTER);
-            text.setTextSize(ts);
-            text.setColor(withAlpha(0xFFFFFF, Math.round((pressed ? 0xFF : 0xE2) * opacity)));
-            c.drawText(badge, bounds.centerX(), bounds.centerY() + ts * 0.35f, text);
             return;
         }
 
-        // Optional macro pill with badge + label
+        if (label == null || label.isEmpty()) {
+            if (iconType != ICON_NONE) {
+                float iconR = h * 0.25f;
+                drawActionIcon(c, bounds.left + h * 0.48f, bounds.centerY(), iconR, iconType, fg);
+                float ts = h * 0.38f;
+                text.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                text.setTextAlign(Paint.Align.LEFT);
+                text.setTextSize(ts);
+                text.setColor(fg);
+                c.drawText(badge, bounds.left + h * 0.86f, bounds.centerY() + ts * 0.35f, text);
+                text.setTextAlign(Paint.Align.CENTER);
+            } else {
+                float ts = h * 0.44f;
+                text.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                text.setTextAlign(Paint.Align.CENTER);
+                text.setTextSize(ts);
+                text.setColor(fg);
+                c.drawText(badge, bounds.centerX(), bounds.centerY() + ts * 0.35f, text);
+            }
+            return;
+        }
+
+        // Badge + label pill
         float pad = h * 0.16f;
-        float bw = Math.max(h * 0.86f, h * 0.40f * badge.length());
+        float bw = Math.max(h * 0.82f, h * 0.38f * badge.length());
         float bh = h - pad * 2f;
         tmp.set(bounds.left + pad, bounds.top + pad, bounds.left + pad + bw, bounds.bottom - pad);
-        badgeFill.setColor(withAlpha(0xFFFFFF, Math.round((pressed ? 0xEE : 0xC8) * opacity)));
+        badgeFill.setColor(withAlpha(pressed ? 0xEF4444 : 0xFFFFFF, Math.round((pressed ? 0xEE : 0xD0) * opacity)));
         c.drawRoundRect(tmp, bh * 0.38f, bh * 0.38f, badgeFill);
 
-        float bts = bh * 0.54f;
+        float bts = bh * 0.52f;
         badgeText.setTextSize(bts);
-        badgeText.setColor(withAlpha(0x0D1117, Math.round(0xF5 * opacity)));
+        badgeText.setColor(withAlpha(pressed ? 0xFFFFFF : 0x0D1117, Math.round(0xF5 * opacity)));
         c.drawText(badge, tmp.centerX(), tmp.centerY() + bts * 0.36f, badgeText);
 
-        text.setTypeface(Typeface.DEFAULT);
+        text.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         text.setTextAlign(Paint.Align.LEFT);
-        float lts = h * 0.38f;
+        float lts = h * 0.36f;
         text.setTextSize(lts);
-        text.setColor(withAlpha(0xF1F5F9, Math.round((pressed ? 0xFF : 0xD8) * opacity)));
-        c.drawText(label, tmp.right + h * 0.24f, bounds.centerY() + lts * 0.35f, text);
+        text.setColor(fg);
+        c.drawText(label, tmp.right + h * 0.22f, bounds.centerY() + lts * 0.35f, text);
         text.setTextAlign(Paint.Align.CENTER);
     }
 
@@ -456,27 +692,39 @@ public final class LiquidGlassTheme {
     public static void drawMinimalStick(Canvas c, float cx, float cy, float wellR,
                                         float tiltX, float tiltY, String badge, String hint,
                                         boolean active, boolean selectedForEdit, float opacity) {
-        // Ultra-subtle outer well tint
-        fill.setColor(withAlpha(0x090C12, Math.round((active ? 0x28 : 0x16) * opacity)));
+        // AAA Mobile floating analog stick with crimson active rim + directional indicator
+        fill.setColor(withAlpha(0x090C12, Math.round((active ? 0x4C : 0x26) * opacity)));
         c.drawCircle(cx, cy, wellR, fill);
 
-        // Clean thin outer ring
-        stroke.setStrokeWidth(Math.max(1.5f, wellR * (selectedForEdit ? 0.055f : 0.028f)));
+        // Subtle inner cross guide ticks
+        stroke.setStrokeWidth(Math.max(1.0f, wellR * 0.018f));
+        stroke.setColor(withAlpha(0xFFFFFF, Math.round((active ? 0x42 : 0x22) * opacity)));
+        c.drawCircle(cx, cy, wellR * 0.56f, stroke);
+
+        // Outer ring (crimson glow when active)
+        stroke.setStrokeWidth(Math.max(1.6f, wellR * (selectedForEdit ? 0.055f : (active ? 0.038f : 0.028f))));
         stroke.setColor(selectedForEdit ? 0xFFFFD43B
-                : withAlpha(0xFFFFFF, Math.round((active ? 0xCC : 0x7A) * opacity)));
+                : withAlpha(active ? 0xEF4444 : 0xFFFFFF, Math.round((active ? 0xEE : 0x8A) * opacity)));
         c.drawCircle(cx, cy, wellR, stroke);
 
-        // Simple frosted translucent white thumb circle (matching reference stick knob)
-        float capR = wellR * 0.30f;
+        // Tactile mobile thumbstick cap with specular highlight ring
+        float capR = wellR * 0.32f;
         float capX = cx + tiltX * wellR * 0.62f;
         float capY = cy + tiltY * wellR * 0.62f;
 
-        fill.setColor(withAlpha(0xFFFFFF, Math.round((active ? 0xB8 : 0x72) * opacity)));
+        if (active) {
+            fill.setColor(withAlpha(0xEF4444, Math.round(0x36 * opacity)));
+            c.drawCircle(capX, capY, capR * 1.24f, fill);
+        }
+        fill.setColor(withAlpha(active ? 0xFEE2E2 : 0xE2E8F0, Math.round((active ? 0xCC : 0x80) * opacity)));
         c.drawCircle(capX, capY, capR, fill);
 
-        stroke.setStrokeWidth(Math.max(1.2f, capR * 0.08f));
-        stroke.setColor(withAlpha(0xFFFFFF, Math.round((active ? 0xFF : 0x9E) * opacity)));
+        stroke.setStrokeWidth(Math.max(1.4f, capR * 0.10f));
+        stroke.setColor(withAlpha(active ? 0xEF4444 : 0xFFFFFF, Math.round((active ? 0xFF : 0xB8) * opacity)));
         c.drawCircle(capX, capY, capR, stroke);
+        stroke.setStrokeWidth(Math.max(1.0f, capR * 0.06f));
+        stroke.setColor(withAlpha(0xFFFFFF, Math.round((active ? 0xB0 : 0x60) * opacity)));
+        c.drawCircle(capX, capY, capR * 0.52f, stroke);
     }
 
     // ---- Minimalist Black & Red Android View Drawables (Settings, HUD, Layout Editor)

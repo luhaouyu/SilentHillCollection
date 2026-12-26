@@ -5,10 +5,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.ClipDrawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
-import android.widget.ProgressBar;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -47,9 +43,7 @@ public abstract class GameActivity extends SDLActivity {
     private ConsoleOverlayMenu overlayMenu;
     private TextView fpsHudPill;
     private TextView shaderPill;
-    private FrameLayout bootOverlay;
-    private ProgressBar bootProgressBar;
-    private TextView bootStageText;
+    private BootLoadingView bootOverlay;
     private boolean bootDismissed = false;
     private int fallbackBootPct = 12;
     private LinearLayout editToolbar;
@@ -306,54 +300,16 @@ public abstract class GameActivity extends SDLActivity {
         shLp.topMargin = dp(10);
         addContentView(shaderPill, shLp);
 
-        // Atmospheric pre-boot & Vulkan shader compilation progress overlay
-        bootOverlay = new FrameLayout(this);
-        bootOverlay.setBackgroundColor(0xF008090C);
-        LinearLayout bootBox = new LinearLayout(this);
-        bootBox.setOrientation(LinearLayout.VERTICAL);
-        bootBox.setGravity(Gravity.CENTER_HORIZONTAL);
-        bootBox.setPadding(dp(28), dp(22), dp(28), dp(22));
-        bootBox.setBackground(LiquidGlassTheme.makeGlassPanel(dp(16), false));
-
-        TextView bootTitle = new TextView(this);
-        bootTitle.setText(getGameDisplayName().toUpperCase(Locale.US));
-        bootTitle.setTextSize(15);
-        bootTitle.setLetterSpacing(0.12f);
-        bootTitle.setTypeface(Typeface.SERIF, Typeface.BOLD);
-        bootTitle.setTextColor(0xFFF8FAFC);
-        bootBox.addView(bootTitle);
-
-        bootProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        bootProgressBar.setMax(100);
-        bootProgressBar.setProgress(12);
-        GradientDrawable track = new GradientDrawable();
-        track.setColor(0xFF1F2430);
-        track.setCornerRadius(dp(4));
-        GradientDrawable fill = new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT, new int[] {0xFF991B1B, 0xFFEF4444});
-        fill.setCornerRadius(dp(4));
-        ClipDrawable clip = new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL);
-        LayerDrawable barBg = new LayerDrawable(new android.graphics.drawable.Drawable[] {track, clip});
-        barBg.setId(0, android.R.id.background);
-        barBg.setId(1, android.R.id.progress);
-        bootProgressBar.setProgressDrawable(barBg);
-        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(dp(280), dp(7));
-        pbLp.topMargin = dp(14);
-        pbLp.bottomMargin = dp(10);
-        bootBox.addView(bootProgressBar, pbLp);
-
-        bootStageText = new TextView(this);
-        bootStageText.setText("Initializing Vulkan & compiling shaders...");
-        bootStageText.setTextSize(11);
-        bootStageText.setTypeface(Typeface.MONOSPACE);
-        bootStageText.setTextColor(0xB8E2E8F0);
-        bootBox.addView(bootStageText);
-
-        FrameLayout.LayoutParams boxLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        bootOverlay.addView(bootBox, boxLp);
+        // Animated Silent Hill atmospheric boot & Vulkan shader compilation screen
+        bootOverlay = new BootLoadingView(this);
+        String engineSub = "sh3".equals(getGameId())
+                ? "PS2 NATIVE ARM64 RECOMP · VULKAN GS"
+                : "XBOX NATIVE ARM64 RECOMP · VULKAN 1.1+";
+        bootOverlay.configure(getGameDisplayName(), engineSub);
+        bootOverlay.setProgressState(12, "Initializing Vulkan & warming shaders");
         addContentView(bootOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bootOverlay.start();
 
         editToolbar = new LinearLayout(this);
         editToolbar.setOrientation(LinearLayout.HORIZONTAL);
@@ -553,8 +509,9 @@ public abstract class GameActivity extends SDLActivity {
                 if (!bootDismissed && bootOverlay != null) {
                     if (framesPresented >= 2f || nativePct >= 100) {
                         bootDismissed = true;
-                        bootProgressBar.setProgress(100);
-                        bootOverlay.animate().alpha(0f).setDuration(260).withEndAction(() -> {
+                        bootOverlay.setProgressState(100, "Ready");
+                        bootOverlay.animate().alpha(0f).setDuration(320).withEndAction(() -> {
+                            bootOverlay.stop();
                             bootOverlay.setVisibility(View.GONE);
                         }).start();
                     } else {
@@ -564,18 +521,17 @@ public abstract class GameActivity extends SDLActivity {
                         } else if (nativePct < 0) {
                             fallbackBootPct = Math.min(92, fallbackBootPct + 7);
                         }
-                        bootProgressBar.setProgress(pct);
+                        String label;
                         if (nativeStage != null && !nativeStage.isEmpty()) {
                             if (shadersCompiled > 0 && nativePct < 90) {
-                                bootStageText.setText(String.format(Locale.US, "%s (%d shaders)  %d%%",
-                                        nativeStage, shadersCompiled, pct));
+                                label = String.format(Locale.US, "%s (%d shaders)", nativeStage, shadersCompiled);
                             } else {
-                                bootStageText.setText(String.format(Locale.US, "%s  %d%%", nativeStage, pct));
+                                label = nativeStage;
                             }
                         } else {
-                            bootStageText.setText(String.format(Locale.US,
-                                    "Initializing Vulkan & warming shaders...  %d%%", pct));
+                            label = "Initializing Vulkan & warming shaders";
                         }
+                        bootOverlay.setProgressState(pct, label);
                     }
                 } else if (shaderPill != null) {
                     if (compilingNow) {
@@ -648,6 +604,7 @@ public abstract class GameActivity extends SDLActivity {
     @Override
     protected void onDestroy() {
         hudRunning = false;
+        if (bootOverlay != null) bootOverlay.stop();
         macroKeyHandler.removeCallbacksAndMessages(null);
         NativeEngine.setMenuNavListener(null);
         NativeEngine.setRumbleListener(null);

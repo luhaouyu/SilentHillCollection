@@ -14,8 +14,8 @@ import android.graphics.Typeface;
 import java.io.InputStream;
 
 /**
- * Lazy-loaded sprite atlas & zero-allocation renderer for the custom Silent Hill 2
- * minimalist white-ink-on-dark double-ring XYBA face buttons.
+ * Lazy-loaded sprite atlas & zero-allocation renderer for the photorealistic Silent Hill
+ * weathered gunmetal + moss + dried-blood mobile touch controls (face buttons & shoulder pills).
  * Assets are bundled under android/src/main/assets/sh2_buttons/.
  */
 public final class Sh2ButtonAtlas {
@@ -25,21 +25,25 @@ public final class Sh2ButtonAtlas {
     private Bitmap btnB;
     private Bitmap btnX;
     private Bitmap btnY;
+    private Bitmap btnSh4Cancel;
+    private Bitmap btnSh4Equip;
+
+    private Bitmap frameCircleIdle;
+    private Bitmap frameCirclePressed;
+    private Bitmap framePillIdle;
+    private Bitmap framePillPressed;
 
     private boolean loaded = false;
 
-    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF dst = new RectF();
-    private final ColorFilter pressedFilter = new LightingColorFilter(0xFFFFFFFF, 0x00444444);
+    private final ColorFilter pressedIconFilter = new LightingColorFilter(0xFFFFFFFF, 0x00442222);
 
     public Sh2ButtonAtlas() {
         strokePaint.setStyle(Paint.Style.STROKE);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
     }
 
     public void ensureLoaded(Context ctx) {
@@ -50,6 +54,13 @@ public final class Sh2ButtonAtlas {
         btnB = loadBmp(am, "btn_b.png");
         btnX = loadBmp(am, "btn_x.png");
         btnY = loadBmp(am, "btn_y.png");
+        btnSh4Cancel = loadBmp(am, "btn_sh4_cancel.png");
+        btnSh4Equip = loadBmp(am, "btn_sh4_equip.png");
+
+        frameCircleIdle = loadBmp(am, "frame_circle_idle.png");
+        frameCirclePressed = loadBmp(am, "frame_circle_pressed.png");
+        framePillIdle = loadBmp(am, "frame_pill_idle.png");
+        framePillPressed = loadBmp(am, "frame_pill_pressed.png");
     }
 
     private static Bitmap loadBmp(AssetManager am, String name) {
@@ -64,64 +75,110 @@ public final class Sh2ButtonAtlas {
 
     public boolean drawFaceButton(Canvas c, float cx, float cy, float r,
                                   String id, String subHint, int hintSide,
-                                  boolean pressed, boolean selectedForEdit, float opacity) {
-        Bitmap bmp = null;
-        if ("A".equals(id)) bmp = btnA;
-        else if ("B".equals(id)) bmp = btnB;
-        else if ("X".equals(id)) bmp = btnX;
-        else if ("Y".equals(id)) bmp = btnY;
-        if (bmp == null || bmp.isRecycled()) return false;
+                                  boolean isSh4, boolean pressed, boolean selectedForEdit, float opacity) {
+        Bitmap iconBmp = null;
+        float frameRot = 0f;
+        if ("A".equals(id)) {
+            iconBmp = btnA;
+            frameRot = 0f;
+        } else if ("B".equals(id)) {
+            iconBmp = (isSh4 && btnSh4Cancel != null) ? btnSh4Cancel : btnB;
+            frameRot = 78f;
+        } else if ("X".equals(id)) {
+            iconBmp = btnX;
+            frameRot = -58f;
+        } else if ("Y".equals(id)) {
+            iconBmp = (isSh4 && btnSh4Equip != null) ? btnSh4Equip : btnY;
+            frameRot = 142f;
+        }
+        if (iconBmp == null || iconBmp.isRecycled()) return false;
 
-        float drawR = r * (pressed ? 0.94f : 1.0f);
+        float drawR = r * (pressed ? 0.92f : 1.0f);
+        int baseAlpha = Math.max(24, Math.min(255, Math.round(255f * opacity)));
 
-        // Subtle outer press halo
-        if (pressed) {
-            fillPaint.setColor(LiquidGlassTheme.withAlpha(0xFFFFFF, Math.round(0x26 * opacity)));
-            c.drawCircle(cx, cy, drawR * 1.14f, fillPaint);
+        // 1. Photorealistic weathered steel + moss + dried blood frame PNG
+        Bitmap frameBmp = pressed ? frameCirclePressed : frameCircleIdle;
+        if (frameBmp != null && !frameBmp.isRecycled()) {
+            // Pressed PNG includes outer crimson glow margin (1.36x); idle ring fits ~1.08x
+            float frameHalf = drawR * (pressed ? 1.38f : 1.08f);
+            dst.set(cx - frameHalf, cy - frameHalf, cx + frameHalf, cy + frameHalf);
+            bmpPaint.setAlpha(baseAlpha);
+            bmpPaint.setColorFilter(null);
+            c.save();
+            c.rotate(frameRot, cx, cy);
+            c.drawBitmap(frameBmp, null, dst, bmpPaint);
+            c.restore();
         }
 
-        // Translucent dark circle body
-        fillPaint.setColor(LiquidGlassTheme.withAlpha(pressed ? 0xFFFFFF : 0x090C12,
-                Math.round((pressed ? 0x38 : 0x48) * opacity)));
-        c.drawCircle(cx, cy, drawR, fillPaint);
+        if (selectedForEdit) {
+            strokePaint.setStrokeWidth(Math.max(2f, drawR * 0.08f));
+            strokePaint.setColor(0xFFFFD43B);
+            c.drawCircle(cx, cy, drawR * 1.03f, strokePaint);
+        }
 
-        // Subtle inner hairline ring
-        strokePaint.setStrokeWidth(Math.max(1.0f, drawR * 0.028f));
-        strokePaint.setColor(LiquidGlassTheme.withAlpha(0xFFFFFF, Math.round((pressed ? 0x70 : 0x38) * opacity)));
-        c.drawCircle(cx, cy, drawR * 0.87f, strokePaint);
-
-        // Crisp outer hairline ring
-        strokePaint.setStrokeWidth(Math.max(1.6f, drawR * (selectedForEdit ? 0.075f : 0.044f)));
-        strokePaint.setColor(selectedForEdit ? 0xFFFFD43B
-                : LiquidGlassTheme.withAlpha(0xFFFFFF, Math.round((pressed ? 0xFF : 0xBE) * opacity)));
-        c.drawCircle(cx, cy, drawR, strokePaint);
-
-        // Crisp white-ink icon centered inside the double ring
-        float iconHalf = drawR * 0.72f;
+        // 2. Crisp white-ink survival horror icon centered inside the weathered ring
+        float iconHalf = drawR * 0.56f;
         dst.set(cx - iconHalf, cy - iconHalf, cx + iconHalf, cy + iconHalf);
-        bmpPaint.setAlpha(Math.max(18, Math.min(255, Math.round((pressed ? 255f : 238f) * opacity))));
-        bmpPaint.setColorFilter(pressed ? pressedFilter : null);
-        c.drawBitmap(bmp, null, dst, bmpPaint);
+        bmpPaint.setAlpha(Math.max(24, Math.min(255, Math.round((pressed ? 255f : 242f) * opacity))));
+        bmpPaint.setColorFilter(pressed ? pressedIconFilter : null);
+        c.drawBitmap(iconBmp, null, dst, bmpPaint);
         bmpPaint.setColorFilter(null);
 
+        // 3. Sleek dark pill caption outside the button
         if (subHint != null && !subHint.isEmpty()) {
-            float hs = r * 0.28f;
-            textPaint.setTextSize(hs);
-            textPaint.setColor(LiquidGlassTheme.withAlpha(0xF1F5F9, Math.round(0xCC * opacity)));
-            if (hintSide < 0) {
-                textPaint.setTextAlign(Paint.Align.RIGHT);
-                c.drawText(subHint, cx - r * 1.16f, cy + hs * 0.35f, textPaint);
-            } else if (hintSide == 1) {
-                textPaint.setTextAlign(Paint.Align.LEFT);
-                c.drawText(subHint, cx + r * 1.16f, cy + hs * 0.35f, textPaint);
-            } else if (hintSide == 2) {
-                textPaint.setTextAlign(Paint.Align.CENTER);
-                c.drawText(subHint, cx, cy + r * 1.34f, textPaint);
-            } else {
-                textPaint.setTextAlign(Paint.Align.CENTER);
-                c.drawText(subHint, cx, cy - r * 1.14f, textPaint);
-            }
+            LiquidGlassTheme.drawHintPill(c, cx, cy, r, subHint, hintSide, pressed, opacity);
+        }
+        return true;
+    }
+
+    public boolean drawShoulderPill(Canvas c, RectF bounds, String badge, String label, int iconType,
+                                    boolean isRightSide, boolean pressed, boolean selectedForEdit, float opacity) {
+        Bitmap pillBmp = pressed ? framePillPressed : framePillIdle;
+        if (pillBmp == null || pillBmp.isRecycled()) return false;
+
+        float h = bounds.height();
+        float scale = pressed ? 0.95f : 1.0f;
+        float cx = bounds.centerX();
+        float cy = bounds.centerY();
+        float hw = bounds.width() * 0.5f * scale;
+        float hh = h * 0.5f * scale;
+
+        dst.set(cx - hw, cy - hh, cx + hw, cy + hh);
+        bmpPaint.setAlpha(Math.max(24, Math.min(255, Math.round(255f * opacity))));
+        bmpPaint.setColorFilter(null);
+
+        c.save();
+        if (isRightSide) {
+            c.scale(-1f, 1f, cx, cy);
+        }
+        c.drawBitmap(pillBmp, null, dst, bmpPaint);
+        c.restore();
+
+        if (selectedForEdit) {
+            strokePaint.setStrokeWidth(Math.max(2f, h * 0.08f));
+            strokePaint.setColor(0xFFFFD43B);
+            c.drawRoundRect(dst, hh, hh, strokePaint);
+        }
+
+        // Draw crisp white vector icon + action label centered inside the weathered steel pill
+        int fg = LiquidGlassTheme.withAlpha(pressed ? 0xFFFEE2E2 : 0xFFF8FAFC,
+                Math.round((pressed ? 0xFF : 0xEE) * opacity));
+        String display = (label != null && !label.isEmpty()) ? label : badge;
+        if (iconType != LiquidGlassTheme.ICON_NONE) {
+            float iconR = hh * 0.50f;
+            float iconX = dst.left + hh * 0.98f;
+            LiquidGlassTheme.drawPublicActionIcon(c, iconX, cy, iconR, iconType, fg);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            float lts = hh * 0.64f;
+            textPaint.setTextSize(lts);
+            textPaint.setColor(fg);
+            c.drawText(display, iconX + iconR * 1.45f, cy + lts * 0.35f, textPaint);
+        } else {
             textPaint.setTextAlign(Paint.Align.CENTER);
+            float lts = hh * 0.72f;
+            textPaint.setTextSize(lts);
+            textPaint.setColor(fg);
+            c.drawText(display, cx, cy + lts * 0.35f, textPaint);
         }
         return true;
     }

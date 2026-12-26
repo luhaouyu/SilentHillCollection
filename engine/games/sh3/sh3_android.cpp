@@ -584,6 +584,20 @@ JNIEXPORT jstring JNICALL Java_com_shcollection_port_NativeEngine_nativeGetBootS
 
 }  // extern "C"
 
+#ifdef SHC_PGO_GENERATE
+extern "C" int __llvm_profile_write_file(void) __attribute__((weak));
+static inline void FlushSh3PgoProfile() {
+    std::error_code ec;
+    std::filesystem::create_directories("/storage/emulated/0/SilentHillCollection/pgo", ec);
+    if (__llvm_profile_write_file) {
+        const int rc = __llvm_profile_write_file();
+        LOGI("pgo: flushed SH3 profile (rc=%d)", rc);
+    }
+}
+#else
+static inline void FlushSh3PgoProfile() {}
+#endif
+
 // ============================================================================
 // SDL3 Main Entrypoint (runs in Android SDLThread inside :sh3 process)
 // ============================================================================
@@ -822,6 +836,7 @@ int SDL_main(int, char**) {
                 ps2::halt("Android exit");
             } else if (ev.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
                 in_background = true;
+                FlushSh3PgoProfile();
                 LOGI("app: entering background (pausing Vulkan present)");
             } else if (ev.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
                 in_background = false;
@@ -925,6 +940,7 @@ int SDL_main(int, char**) {
             g_audio_stream = nullptr;
         }
     }
+    FlushSh3PgoProfile();
     SDL_DestroyWindow(win);
     SDL_Quit();
     LOGI("SH3 shutdown complete.");

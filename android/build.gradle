@@ -36,6 +36,14 @@ android {
                 if (System.getenv("USE_CCACHE") == "1") {
                     arguments "-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
                 }
+                def pgoMode = System.getenv("SHC_PGO_MODE")
+                if (pgoMode && pgoMode.trim()) {
+                    arguments "-DSHC_PGO_MODE=${pgoMode.trim()}"
+                }
+                def pgoDir = System.getenv("SHC_PGO_DIR")
+                if (pgoDir && pgoDir.trim()) {
+                    arguments "-DSHC_PGO_DIR=${pgoDir.trim()}"
+                }
             }
         }
     }

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,6 +26,20 @@
 
 namespace {
 std::atomic<bool> g_running{true};
+
+#ifdef SHC_PGO_GENERATE
+extern "C" int __llvm_profile_write_file(void) __attribute__((weak));
+inline void FlushPgoProfile() {
+    std::error_code ec;
+    std::filesystem::create_directories("/storage/emulated/0/SilentHillCollection/pgo", ec);
+    if (__llvm_profile_write_file) {
+        const int rc = __llvm_profile_write_file();
+        LOGI("pgo: flushed profile (rc=%d)", rc);
+    }
+}
+#else
+inline void FlushPgoProfile() {}
+#endif
 }
 
 int SDL_main(int /*argc*/, char** /*argv*/) {
@@ -131,6 +146,7 @@ int SDL_main(int /*argc*/, char** /*argv*/) {
                 case SDL_EVENT_WILL_ENTER_BACKGROUND:
                 case SDL_EVENT_DID_ENTER_BACKGROUND:
                     LOGI("entry: lifecycle -> background");
+                    FlushPgoProfile();
                     br::host::SetForeground(false);
                     br::logger::SetForeground(false);
                     logx::Flush();
@@ -156,6 +172,7 @@ int SDL_main(int /*argc*/, char** /*argv*/) {
     }
 
     LOGI("entry: shutting down cleanly");
+    FlushPgoProfile();
     logx::Flush();
     SDL_DestroyWindow(win);
     SDL_Quit();

@@ -10,6 +10,15 @@ on:
         description: "Publish a release with this tag (leave empty for a dev build)"
         required: false
         type: string
+      pgo_mode:
+        description: "Clang PGO mode: auto (use ci/pgo/*.profdata if present), generate (record .profraw on device), or off"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - generate
+          - off
 
 permissions:
   contents: write
@@ -142,6 +151,23 @@ jobs:
           fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "GRADLE_ARGS=-PversionCode=$code -PversionName=$name" >> "$GITHUB_ENV"
+
+          pgo_in="${{ inputs.pgo_mode }}"
+          if [ "$pgo_in" = "generate" ]; then
+            echo "SHC_PGO_MODE=GENERATE" >> "$GITHUB_ENV"
+            echo "PGO mode: GENERATE (instrumented build to record .profraw on device)"
+          elif [ "$pgo_in" = "off" ]; then
+            echo "SHC_PGO_MODE=OFF" >> "$GITHUB_ENV"
+            echo "PGO mode: OFF"
+          else
+            if ls ci/pgo/*.profdata >/dev/null 2>&1; then
+              echo "SHC_PGO_MODE=USE" >> "$GITHUB_ENV"
+              echo "PGO mode: USE (auto-detected ci/pgo/*.profdata)"
+            else
+              echo "SHC_PGO_MODE=OFF" >> "$GITHUB_ENV"
+              echo "PGO mode: OFF (no ci/pgo/*.profdata yet)"
+            fi
+          fi
 
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2

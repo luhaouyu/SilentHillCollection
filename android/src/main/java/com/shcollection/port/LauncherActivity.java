@@ -8,6 +8,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Matrix;
+import android.graphics.Outline;
 import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -15,6 +16,7 @@ import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -22,23 +24,28 @@ import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.util.Locale;
 
 /**
- * Silent Hill Collection — Custom Animated 3-Game Showcase Launcher (SH2 · SH3 · SH4).
- * Runs in the lightweight main process (0 MB native engine RAM) and launches each game
- * in its own isolated Android process (:sh2 -> libsh2recomp.so, :sh4 -> libsh4recomp.so).
+ * Silent Hill Collection — Dual-Mode Animated Showcase Launcher (SH2 · SH3 · SH4).
+ *  - Mode 0 (Default): 3D Perspective Horizontal Carousel with mirror floor reflections
+ *  - Mode 1 (Vertical): Left Cinematic Hero Showcase + Right Vertical Game Banner List
+ *  - Rich frosted-glass modal sheets for Custom Background, Storage/ISO Status, and Info
  */
 public final class LauncherActivity extends Activity {
 
@@ -47,7 +54,8 @@ public final class LauncherActivity extends Activity {
         final String numeral;
         final String title;
         final String subtitle;
-        final String metaTag;
+        final String platformTag;
+        final String[] featureChips;
         final String posterAsset;
         final int accentColor;
         final int mistColor;
@@ -55,14 +63,15 @@ public final class LauncherActivity extends Activity {
         final Class<? extends Activity> activityClass;
         Bitmap posterBitmap;
 
-        GameEntry(String id, String numeral, String title, String subtitle, String metaTag,
-                  String posterAsset, int accentColor, int mistColor, boolean playable,
-                  Class<? extends Activity> activityClass) {
+        GameEntry(String id, String numeral, String title, String subtitle, String platformTag,
+                  String[] featureChips, String posterAsset, int accentColor, int mistColor,
+                  boolean playable, Class<? extends Activity> activityClass) {
             this.id = id;
             this.numeral = numeral;
             this.title = title;
             this.subtitle = subtitle;
-            this.metaTag = metaTag;
+            this.platformTag = platformTag;
+            this.featureChips = featureChips;
             this.posterAsset = posterAsset;
             this.accentColor = accentColor;
             this.mistColor = mistColor;
@@ -73,37 +82,60 @@ public final class LauncherActivity extends Activity {
 
     private final GameEntry[] games = new GameEntry[] {
             new GameEntry(ProjectStorage.GAME_SH2, "II",
-                    "SILENT HILL 2", "Restless Dreams", "2001  ·  XBOX NATIVE RECOMP  ·  OTS TPP",
+                    "SILENT HILL 2", "Restless Dreams", "XBOX NATIVE RECOMP · VULKAN 1.1+",
+                    new String[] {"60 FPS", "Free OTS TPP", "Native ARM64"},
                     "posters/poster_sh2.jpg", 0xFFDC2626, 0xFF214246, true, Sh2GameActivity.class),
             new GameEntry(ProjectStorage.GAME_SH3, "III",
-                    "SILENT HILL 3", "Heather's Nightmare", "2003  ·  PS2 NATIVE RECOMP  ·  VULKAN GS",
+                    "SILENT HILL 3", "Heather's Nightmare", "PS2 NATIVE RECOMP · VULKAN GS",
+                    new String[] {"544 VU1 AOT", "39 Overlays", "IOP AOT"},
                     "posters/poster_sh3.jpg", 0xFFB91C1C, 0xFF5A161E, true, Sh3GameActivity.class),
             new GameEntry(ProjectStorage.GAME_SH4, "IV",
-                    "SILENT HILL 4", "The Room", "2004  ·  XBOX NATIVE RECOMP  ·  OTS TPP",
+                    "SILENT HILL 4", "The Room", "XBOX NATIVE RECOMP · VULKAN 1.1+",
+                    new String[] {"60 FPS", "Room 302 Look", "Native ARM64"},
                     "posters/poster_sh4.jpg", 0xFFDC2626, 0xFF542218, true, Sh4GameActivity.class),
     };
 
-    private int selectedIndex = 0;
-
     private static final int REQ_PICK_BG_IMAGE = 7711;
     private static final int REQ_PICK_BG_VIDEO = 7712;
-    private static final String BG_PREFS = "shcollection_launcher_bg";
+    private static final String LAUNCHER_PREFS = "shcollection_launcher_bg";
+    private static final String KEY_LAYOUT_VERTICAL = "layout_vertical";
 
+    private int selectedIndex = 0;
+    private boolean verticalMode = false;
+
+    private FrameLayout rootLayout;
     private CollectionBackdropView backdropView;
     private TextureView videoBgView;
     private MediaPlayer bgPlayer;
     private Surface bgVideoSurface;
     private Bitmap customBgBitmap;
     private String activeVideoPath;
-    private FrameLayout carouselHost;
-    private final ReflectedPosterCard[] cards = new ReflectedPosterCard[3];
-    private final View[] pageDots = new View[3];
 
-    private TextView metaTagView;
-    private TextView titleView;
-    private TextView subtitleView;
-    private TextView isoStatusView;
-    private TextView playButton;
+    // Mode 0: Default 3D Carousel views
+    private FrameLayout carouselHost;
+    private LinearLayout carouselDock;
+    private final ReflectedPosterCard[] cards = new ReflectedPosterCard[3];
+    private TextView dockTitleView;
+    private TextView dockSubtitleView;
+    private TextView dockStatusBadge;
+    private TextView dockPlayButton;
+
+    // Mode 1: Vertical Split views (Left Hero + Right Vertical List)
+    private LinearLayout verticalHost;
+    private TextView heroNumeralBadge;
+    private TextView heroPlatformTag;
+    private TextView heroTitleView;
+    private TextView heroSubtitleView;
+    private TextView heroIsoPill;
+    private LinearLayout heroChipsRow;
+    private TextView heroPlayButton;
+    private final LinearLayout[] vRowCards = new LinearLayout[3];
+    private final View[] vRowAccentBars = new View[3];
+    private final ImageView[] vRowThumbs = new ImageView[3];
+    private final TextView[] vRowStatusBadges = new TextView[3];
+
+    private TextView layoutTogglePill;
+    private FrameLayout modalLayer;
     private AlertDialog permissionDialog;
     private boolean waitingForStorage = false;
 
@@ -114,10 +146,12 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        verticalMode = getSharedPreferences(LAUNCHER_PREFS, MODE_PRIVATE).getBoolean(KEY_LAYOUT_VERTICAL, false);
         loadPosterAssets();
         buildUi();
         hideSystemBars();
         applySavedCustomBackground();
+        applyLayoutMode(false);
         refreshIsoStatuses();
         selectGame(selectedIndex, false);
 
@@ -132,21 +166,28 @@ public final class LauncherActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == ProjectStorage.REQ_STORAGE_PERM && ProjectStorage.hasAllFilesAccess(this)) {
-            waitingForStorage = false;
-            if (permissionDialog != null && permissionDialog.isShowing()) {
-                permissionDialog.dismiss();
-            }
-            ProjectStorage.collectionRootDir(this);
-            loadPosterAssets();
-            for (int i = 0; i < games.length; i++) {
-                cards[i].configure(games[i].posterBitmap, games[i].numeral, games[i].accentColor,
-                        games[i].playable ? ReflectedPosterCard.STATUS_NO_ISO : ReflectedPosterCard.STATUS_COMING_SOON);
-            }
-            backdropView.setTheme(games[selectedIndex].posterBitmap, games[selectedIndex].mistColor);
-            applySavedCustomBackground();
-            refreshIsoStatuses();
-            updateBottomDock();
+            onStoragePermissionReady();
         }
+    }
+
+    private void onStoragePermissionReady() {
+        waitingForStorage = false;
+        if (permissionDialog != null && permissionDialog.isShowing()) {
+            permissionDialog.dismiss();
+        }
+        ProjectStorage.collectionRootDir(this);
+        loadPosterAssets();
+        for (int i = 0; i < games.length; i++) {
+            cards[i].configure(games[i].posterBitmap, games[i].numeral, games[i].accentColor,
+                    games[i].playable ? ReflectedPosterCard.STATUS_NO_ISO : ReflectedPosterCard.STATUS_COMING_SOON);
+            if (vRowThumbs[i] != null && games[i].posterBitmap != null) {
+                vRowThumbs[i].setImageBitmap(games[i].posterBitmap);
+            }
+        }
+        backdropView.setTheme(games[selectedIndex].posterBitmap, games[selectedIndex].mistColor);
+        applySavedCustomBackground();
+        refreshIsoStatuses();
+        updateSelectedViews();
     }
 
     @Override
@@ -164,21 +205,10 @@ public final class LauncherActivity extends Activity {
             try { bgPlayer.start(); } catch (Throwable ignored) {}
         }
         if (waitingForStorage && ProjectStorage.hasAllFilesAccess(this)) {
-            waitingForStorage = false;
-            if (permissionDialog != null && permissionDialog.isShowing()) {
-                permissionDialog.dismiss();
-            }
-            ProjectStorage.collectionRootDir(this);
-            loadPosterAssets();
-            for (int i = 0; i < games.length; i++) {
-                cards[i].configure(games[i].posterBitmap, games[i].numeral, games[i].accentColor,
-                        games[i].playable ? ReflectedPosterCard.STATUS_NO_ISO : ReflectedPosterCard.STATUS_COMING_SOON);
-            }
-            backdropView.setTheme(games[selectedIndex].posterBitmap, games[selectedIndex].mistColor);
-            applySavedCustomBackground();
+            onStoragePermissionReady();
         }
         refreshIsoStatuses();
-        updateBottomDock();
+        updateSelectedViews();
     }
 
     @Override
@@ -244,7 +274,6 @@ public final class LauncherActivity extends Activity {
         }
     }
 
-    /** Loads custom banner images directly from /storage/emulated/0/SilentHillCColletion/ or /SilentHillCollection/ if present. */
     private Bitmap tryLoadUserBanner(String gameId, BitmapFactory.Options opts) {
         if (!ProjectStorage.hasAllFilesAccess(this)) return null;
         String[] dirs = new String[] {
@@ -268,11 +297,15 @@ public final class LauncherActivity extends Activity {
         return null;
     }
 
-    private void buildUi() {
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF06070A);
+    // =========================================================================
+    // UI Construction (Dual Banner Modes + Top Bar + Visual Modal Layer)
+    // =========================================================================
 
-        // 0. Optional looping MP4/WebM custom video background behind animated overlay
+    private void buildUi() {
+        rootLayout = new FrameLayout(this);
+        rootLayout.setBackgroundColor(0xFF06070A);
+
+        // 0. Optional looping MP4/WebM custom video background
         videoBgView = new TextureView(this);
         videoBgView.setVisibility(View.GONE);
         videoBgView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
@@ -297,21 +330,42 @@ public final class LauncherActivity extends Activity {
             @Override
             public void onSurfaceTextureUpdated(SurfaceTexture surface) {}
         });
-        root.addView(videoBgView, new FrameLayout.LayoutParams(
+        rootLayout.addView(videoBgView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 1. Live 60 FPS animated backdrop (key art crossfade + random floating gamepad symbols + ash)
+        // 1. Live 60 FPS animated backdrop
         backdropView = new CollectionBackdropView(this);
-        root.addView(backdropView, new FrameLayout.LayoutParams(
+        rootLayout.addView(backdropView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 2. Center 3-card 3D perspective carousel with mirror floor reflections
+        // 2A. Mode 0: Default 3D Carousel Host + Floating Footer
+        buildCarouselMode(rootLayout);
+
+        // 2B. Mode 1: Vertical Split Host (Left Hero Showcase + Right Vertical Banner List)
+        buildVerticalMode(rootLayout);
+
+        // 3. Top Header Bar (Brand + Layout Toggle + Visual BG / Storage / Info Buttons)
+        buildTopBar(rootLayout);
+
+        // 4. Frosted Glass Visual Modal Layer (for BG / Storage / Info sheets)
+        modalLayer = new FrameLayout(this);
+        modalLayer.setBackgroundColor(0xC805060A);
+        modalLayer.setVisibility(View.GONE);
+        modalLayer.setClickable(true);
+        modalLayer.setFocusable(true);
+        modalLayer.setOnClickListener(v -> dismissModalSheet());
+        rootLayout.addView(modalLayer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        setContentView(rootLayout);
+    }
+
+    private void buildCarouselMode(FrameLayout root) {
         carouselHost = new FrameLayout(this);
         carouselHost.setClipChildren(false);
         carouselHost.setClipToPadding(false);
-        FrameLayout.LayoutParams carouselLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        root.addView(carouselHost, carouselLp);
+        root.addView(carouselHost, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         int rawW = getResources().getDisplayMetrics().widthPixels;
         int rawH = getResources().getDisplayMetrics().heightPixels;
@@ -332,11 +386,8 @@ public final class LauncherActivity extends Activity {
                     games[i].playable ? ReflectedPosterCard.STATUS_NO_ISO : ReflectedPosterCard.STATUS_COMING_SOON);
             card.setCameraDistance(8000f * getResources().getDisplayMetrics().density);
             card.setOnClickListener(v -> {
-                if (selectedIndex == idx) {
-                    launchSelectedGame();
-                } else {
-                    selectGame(idx, true);
-                }
+                if (selectedIndex == idx) launchSelectedGame();
+                else selectGame(idx, true);
             });
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(cardW, cardH, Gravity.CENTER);
             lp.topMargin = dp(8);
@@ -344,13 +395,271 @@ public final class LauncherActivity extends Activity {
             cards[i] = card;
         }
 
-        // 3. Top Header Strip (minimalist collection brand + utility pills)
+        carouselDock = new LinearLayout(this);
+        carouselDock.setOrientation(LinearLayout.HORIZONTAL);
+        carouselDock.setGravity(Gravity.BOTTOM);
+        carouselDock.setPadding(dp(4), dp(4), dp(4), dp(2));
+        carouselDock.setBackgroundColor(Color.TRANSPARENT);
+
+        LinearLayout infoCol = new LinearLayout(this);
+        infoCol.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        dockTitleView = new TextView(this);
+        dockTitleView.setTextSize(20);
+        dockTitleView.setLetterSpacing(0.06f);
+        dockTitleView.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+        dockTitleView.setTextColor(Color.WHITE);
+        dockTitleView.setShadowLayer(8f, 0f, 2f, 0xF0000000);
+        titleRow.addView(dockTitleView);
+
+        dockSubtitleView = new TextView(this);
+        dockSubtitleView.setTextSize(12);
+        dockSubtitleView.setTextColor(0xD8CBD5E1);
+        dockSubtitleView.setShadowLayer(6f, 0f, 2f, 0xE6000000);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.leftMargin = dp(8);
+        titleRow.addView(dockSubtitleView, subLp);
+
+        dockStatusBadge = new TextView(this);
+        dockStatusBadge.setTextSize(9);
+        dockStatusBadge.setLetterSpacing(0.10f);
+        dockStatusBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        dockStatusBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        badgeLp.leftMargin = dp(10);
+        titleRow.addView(dockStatusBadge, badgeLp);
+
+        infoCol.addView(titleRow);
+        carouselDock.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        dockPlayButton = new TextView(this);
+        dockPlayButton.setText("▶   PLAY");
+        dockPlayButton.setTextSize(13);
+        dockPlayButton.setLetterSpacing(0.14f);
+        dockPlayButton.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        dockPlayButton.setTextColor(Color.WHITE);
+        dockPlayButton.setGravity(Gravity.CENTER);
+        dockPlayButton.setPadding(dp(26), dp(11), dp(26), dp(11));
+        dockPlayButton.setOnClickListener(v -> launchSelectedGame());
+        carouselDock.addView(dockPlayButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        dockLp.leftMargin = dp(24);
+        dockLp.rightMargin = dp(24);
+        dockLp.bottomMargin = dp(16);
+        root.addView(carouselDock, dockLp);
+    }
+
+    private void buildVerticalMode(FrameLayout root) {
+        verticalHost = new LinearLayout(this);
+        verticalHost.setOrientation(LinearLayout.HORIZONTAL);
+        verticalHost.setGravity(Gravity.CENTER_VERTICAL);
+        verticalHost.setPadding(dp(26), dp(56), dp(22), dp(18));
+        verticalHost.setVisibility(View.GONE);
+
+        // LEFT: Cinematic Featured Hero Showcase
+        LinearLayout leftHero = new LinearLayout(this);
+        leftHero.setOrientation(LinearLayout.VERTICAL);
+        leftHero.setGravity(Gravity.BOTTOM | Gravity.START);
+        leftHero.setPadding(dp(4), dp(8), dp(24), dp(10));
+
+        // Emblem + Platform tag row
+        LinearLayout metaRow = new LinearLayout(this);
+        metaRow.setOrientation(LinearLayout.HORIZONTAL);
+        metaRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        heroNumeralBadge = new TextView(this);
+        heroNumeralBadge.setTextSize(11);
+        heroNumeralBadge.setLetterSpacing(0.14f);
+        heroNumeralBadge.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+        heroNumeralBadge.setTextColor(Color.WHITE);
+        heroNumeralBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        heroNumeralBadge.setBackground(makePillDrawable(0xFFDC2626, 0x80FCA5A5, 8));
+        metaRow.addView(heroNumeralBadge);
+
+        heroPlatformTag = new TextView(this);
+        heroPlatformTag.setTextSize(10);
+        heroPlatformTag.setLetterSpacing(0.14f);
+        heroPlatformTag.setTypeface(Typeface.DEFAULT_BOLD);
+        heroPlatformTag.setTextColor(0xD8FCA5A5);
+        heroPlatformTag.setShadowLayer(6f, 0f, 1f, 0xCC000000);
+        LinearLayout.LayoutParams ptLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ptLp.leftMargin = dp(10);
+        metaRow.addView(heroPlatformTag, ptLp);
+        leftHero.addView(metaRow);
+
+        heroTitleView = new TextView(this);
+        heroTitleView.setTextSize(30);
+        heroTitleView.setLetterSpacing(0.06f);
+        heroTitleView.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+        heroTitleView.setTextColor(Color.WHITE);
+        heroTitleView.setShadowLayer(12f, 0f, 3f, 0xEE000000);
+        LinearLayout.LayoutParams htLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        htLp.topMargin = dp(8);
+        leftHero.addView(heroTitleView, htLp);
+
+        heroSubtitleView = new TextView(this);
+        heroSubtitleView.setTextSize(14);
+        heroSubtitleView.setTextColor(0xE0E2E8F0);
+        heroSubtitleView.setShadowLayer(8f, 0f, 2f, 0xE6000000);
+        LinearLayout.LayoutParams hsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hsLp.topMargin = dp(2);
+        leftHero.addView(heroSubtitleView, hsLp);
+
+        // Feature chips row
+        heroChipsRow = new LinearLayout(this);
+        heroChipsRow.setOrientation(LinearLayout.HORIZONTAL);
+        heroChipsRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams chipsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipsLp.topMargin = dp(12);
+        leftHero.addView(heroChipsRow, chipsLp);
+
+        // Live ISO status pill
+        heroIsoPill = new TextView(this);
+        heroIsoPill.setTextSize(10);
+        heroIsoPill.setLetterSpacing(0.08f);
+        heroIsoPill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        heroIsoPill.setPadding(dp(11), dp(5), dp(11), dp(5));
+        heroIsoPill.setOnClickListener(v -> showStorageSheet());
+        LinearLayout.LayoutParams isoLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        isoLp.topMargin = dp(12);
+        leftHero.addView(heroIsoPill, isoLp);
+
+        // Primary CTA PLAY button
+        heroPlayButton = new TextView(this);
+        heroPlayButton.setText("▶   PLAY GAME");
+        heroPlayButton.setTextSize(13);
+        heroPlayButton.setLetterSpacing(0.15f);
+        heroPlayButton.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        heroPlayButton.setTextColor(Color.WHITE);
+        heroPlayButton.setGravity(Gravity.CENTER);
+        heroPlayButton.setPadding(dp(30), dp(12), dp(30), dp(12));
+        heroPlayButton.setOnClickListener(v -> launchSelectedGame());
+        LinearLayout.LayoutParams hpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hpLp.topMargin = dp(16);
+        leftHero.addView(heroPlayButton, hpLp);
+
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.56f);
+        verticalHost.addView(leftHero, leftLp);
+
+        // RIGHT: Vertical Scrollable Game Banner List (stacked top-to-bottom on the right!)
+        ScrollView rightScroll = new ScrollView(this);
+        rightScroll.setVerticalScrollBarEnabled(false);
+        rightScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
+        rightScroll.setFillViewport(true);
+        LinearLayout rightList = new LinearLayout(this);
+        rightList.setOrientation(LinearLayout.VERTICAL);
+        rightList.setGravity(Gravity.CENTER_VERTICAL);
+        rightList.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+        for (int i = 0; i < games.length; i++) {
+            final int idx = i;
+            GameEntry g = games[i];
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8), dp(8), dp(12), dp(8));
+            row.setBackground(makeVerticalCardDrawable(false));
+            row.setOnClickListener(v -> {
+                if (selectedIndex == idx) launchSelectedGame();
+                else selectGame(idx, true);
+            });
+
+            // Left active crimson accent stripe
+            View accentBar = new View(this);
+            accentBar.setBackground(makePillDrawable(0xFFEF4444, 0x00000000, 4));
+            LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(dp(4), dp(54));
+            abLp.rightMargin = dp(9);
+            row.addView(accentBar, abLp);
+            vRowAccentBars[i] = accentBar;
+
+            // Poster thumbnail (rounded crop)
+            ImageView thumb = new ImageView(this);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            if (g.posterBitmap != null) thumb.setImageBitmap(g.posterBitmap);
+            thumb.setClipToOutline(true);
+            thumb.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(9));
+                }
+            });
+            LinearLayout.LayoutParams thLp = new LinearLayout.LayoutParams(dp(54), dp(74));
+            thLp.rightMargin = dp(12);
+            row.addView(thumb, thLp);
+            vRowThumbs[i] = thumb;
+
+            // Text stack
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+
+            TextView rTitle = new TextView(this);
+            rTitle.setText(g.title);
+            rTitle.setTextSize(13);
+            rTitle.setLetterSpacing(0.05f);
+            rTitle.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+            rTitle.setTextColor(Color.WHITE);
+            rTitle.setSingleLine(true);
+            rTitle.setEllipsize(TextUtils.TruncateAt.END);
+            textCol.addView(rTitle);
+
+            TextView rSub = new TextView(this);
+            rSub.setText(g.subtitle);
+            rSub.setTextSize(10);
+            rSub.setTextColor(0xC8CBD5E1);
+            rSub.setSingleLine(true);
+            textCol.addView(rSub);
+
+            TextView rStatus = new TextView(this);
+            rStatus.setTextSize(9);
+            rStatus.setLetterSpacing(0.08f);
+            rStatus.setTypeface(Typeface.DEFAULT_BOLD);
+            rStatus.setPadding(dp(7), dp(2), dp(7), dp(2));
+            LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            stLp.topMargin = dp(6);
+            textCol.addView(rStatus, stLp);
+            vRowStatusBadges[i] = rStatus;
+
+            row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowLp.bottomMargin = dp(10);
+            rightList.addView(row, rowLp);
+            vRowCards[i] = row;
+        }
+
+        rightScroll.addView(rightList);
+        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.44f);
+        verticalHost.addView(rightScroll, rightLp);
+
+        root.addView(verticalHost, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void buildTopBar(FrameLayout root) {
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(22), dp(14), dp(22), dp(8));
 
-        // Left brand lockup
         LinearLayout brand = new LinearLayout(this);
         brand.setOrientation(LinearLayout.HORIZONTAL);
         brand.setGravity(Gravity.CENTER_VERTICAL);
@@ -387,103 +696,62 @@ public final class LauncherActivity extends Activity {
         brandSub.setTextColor(0xB8FCA5A5);
         brand.addView(brandSub);
 
-        LinearLayout.LayoutParams brandLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        topBar.addView(brand, brandLp);
+        topBar.addView(brand, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Right utility pills
-        topBar.addView(makeTopPill("BG", v -> showCustomBackgroundDialog()));
-        View bgSpacer = new View(this);
-        topBar.addView(bgSpacer, new LinearLayout.LayoutParams(dp(8), 1));
-        topBar.addView(makeTopPill("ISO PATHS", v -> showStorageInfoDialog()));
-        View spacer = new View(this);
-        topBar.addView(spacer, new LinearLayout.LayoutParams(dp(8), 1));
-        topBar.addView(makeTopPill("INFO", v -> showAboutDialog()));
+        // Layout Mode switcher pill (Default 3D Carousel <-> Vertical Banner List)
+        layoutTogglePill = makeTopPill("⊞  VERTICAL", true, v -> {
+            verticalMode = !verticalMode;
+            getSharedPreferences(LAUNCHER_PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(KEY_LAYOUT_VERTICAL, verticalMode).apply();
+            applyLayoutMode(true);
+            selectGame(selectedIndex, true);
+        });
+        topBar.addView(layoutTogglePill);
+        topBar.addView(makeHSpacer(8));
+        topBar.addView(makeTopPill("◐  BG", false, v -> showBackgroundSheet()));
+        topBar.addView(makeHSpacer(8));
+        topBar.addView(makeTopPill("▣  STORAGE", false, v -> showStorageSheet()));
+        topBar.addView(makeHSpacer(8));
+        topBar.addView(makeTopPill("ⓘ  INFO", false, v -> showInfoSheet()));
 
         root.addView(topBar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-
-        // 4. Clean Bar-Free Floating Footer (no boxed bar — lets banner floor reflections shine cleanly!)
-        LinearLayout dock = new LinearLayout(this);
-        dock.setOrientation(LinearLayout.HORIZONTAL);
-        dock.setGravity(Gravity.BOTTOM);
-        dock.setPadding(dp(4), dp(4), dp(4), dp(2));
-        dock.setBackgroundColor(Color.TRANSPARENT);
-
-        // Left title block only (minimalist — no cluttered sub-bar or extra status lines)
-        LinearLayout infoCol = new LinearLayout(this);
-        infoCol.setOrientation(LinearLayout.VERTICAL);
-
-        LinearLayout titleRow = new LinearLayout(this);
-        titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(Gravity.BOTTOM);
-
-        titleView = new TextView(this);
-        titleView.setTextSize(20);
-        titleView.setLetterSpacing(0.06f);
-        titleView.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
-        titleView.setTextColor(Color.WHITE);
-        titleView.setShadowLayer(8f, 0f, 2f, 0xF0000000);
-        titleRow.addView(titleView);
-
-        subtitleView = new TextView(this);
-        subtitleView.setTextSize(12);
-        subtitleView.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL));
-        subtitleView.setTextColor(0xD8CBD5E1);
-        subtitleView.setShadowLayer(6f, 0f, 2f, 0xE6000000);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.leftMargin = dp(8);
-        subLp.bottomMargin = dp(2);
-        titleRow.addView(subtitleView, subLp);
-
-        infoCol.addView(titleRow);
-        dock.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        // Right primary PLAY button (floating cleanly on the right without any bar or indicator dots)
-        playButton = new TextView(this);
-        playButton.setText("▶   PLAY");
-        playButton.setTextSize(13);
-        playButton.setLetterSpacing(0.14f);
-        playButton.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        playButton.setTextColor(Color.WHITE);
-        playButton.setGravity(Gravity.CENTER);
-        playButton.setPadding(dp(26), dp(11), dp(26), dp(11));
-        playButton.setOnClickListener(v -> launchSelectedGame());
-        dock.addView(playButton, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-        dockLp.leftMargin = dp(24);
-        dockLp.rightMargin = dp(24);
-        dockLp.bottomMargin = dp(16);
-        root.addView(dock, dockLp);
-
-        setContentView(root);
     }
 
-    private TextView makeTopPill(String label, View.OnClickListener listener) {
+    private View makeHSpacer(int widthDp) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(widthDp), 1));
+        return v;
+    }
+
+    private TextView makeTopPill(String label, boolean highlight, View.OnClickListener listener) {
         TextView tv = new TextView(this);
         tv.setText(label);
         tv.setTextSize(10);
-        tv.setLetterSpacing(0.12f);
+        tv.setLetterSpacing(0.10f);
         tv.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        tv.setTextColor(0xE6E2E8F0);
+        tv.setTextColor(highlight ? 0xFFFEE2E2 : 0xECE2E8F0);
         tv.setPadding(dp(12), dp(6), dp(12), dp(6));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(14));
-        bg.setColor(0x990D1017);
-        bg.setStroke(dp(1), 0x33FFFFFF);
-        tv.setBackground(bg);
+        tv.setBackground(makePillDrawable(highlight ? 0xAA3A0E14 : 0xAA0D1017,
+                highlight ? 0x88EF4444 : 0x38FFFFFF, 14));
         tv.setOnClickListener(listener);
         return tv;
     }
 
-    private GradientDrawable makeDockDrawable() {
-        GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] {0xD20B0D13, 0xEC07080C});
-        gd.setCornerRadius(dp(16));
-        gd.setStroke(dp(1), 0x2EFFFFFF);
+    private GradientDrawable makePillDrawable(int fillColor, int strokeColor, int radiusDp) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(radiusDp));
+        bg.setColor(fillColor);
+        if (strokeColor != 0) bg.setStroke(dp(1), strokeColor);
+        return bg;
+    }
+
+    private GradientDrawable makeVerticalCardDrawable(boolean selected) {
+        GradientDrawable gd = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                selected ? new int[] {0xE6290C12, 0xD811131B} : new int[] {0xB80C0F16, 0xA8090B10});
+        gd.setCornerRadius(dp(14));
+        gd.setStroke(selected ? dp(2) : dp(1), selected ? 0xFFEF4444 : 0x2BFFFFFF);
         return gd;
     }
 
@@ -492,18 +760,60 @@ public final class LauncherActivity extends Activity {
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 playable ? new int[] {0xFFDC2626, 0xFF991B1B} : new int[] {0xFF27272A, 0xFF18181B});
         gd.setCornerRadius(dp(12));
-        gd.setStroke(dp(1), playable ? 0x80FCA5A5 : 0x38FFFFFF);
+        gd.setStroke(dp(1), playable ? 0x99FCA5A5 : 0x38FFFFFF);
         return gd;
     }
+
+    private void applyLayoutMode(boolean animate) {
+        if (layoutTogglePill != null) {
+            layoutTogglePill.setText(verticalMode ? "▤  CAROUSEL" : "⊞  VERTICAL");
+        }
+        if (verticalMode) {
+            carouselHost.setVisibility(View.GONE);
+            carouselDock.setVisibility(View.GONE);
+            verticalHost.setVisibility(View.VISIBLE);
+            if (animate) {
+                verticalHost.setAlpha(0f);
+                verticalHost.animate().alpha(1f).setDuration(220L).start();
+            } else {
+                verticalHost.setAlpha(1f);
+            }
+        } else {
+            verticalHost.setVisibility(View.GONE);
+            carouselHost.setVisibility(View.VISIBLE);
+            carouselDock.setVisibility(View.VISIBLE);
+            if (animate) {
+                carouselHost.setAlpha(0f);
+                carouselHost.animate().alpha(1f).setDuration(220L).start();
+            } else {
+                carouselHost.setAlpha(1f);
+            }
+        }
+    }
+
+    // =========================================================================
+    // Selection & Live ISO Statuses
+    // =========================================================================
 
     private void refreshIsoStatuses() {
         for (int i = 0; i < games.length; i++) {
             GameEntry g = games[i];
+            File iso = g.playable ? ProjectStorage.findIsoForGame(this, g.id) : null;
             if (!g.playable) {
                 cards[i].setStatus(ReflectedPosterCard.STATUS_COMING_SOON);
             } else {
-                File iso = ProjectStorage.findIsoForGame(this, g.id);
                 cards[i].setStatus(iso != null ? ReflectedPosterCard.STATUS_READY : ReflectedPosterCard.STATUS_NO_ISO);
+            }
+            if (vRowStatusBadges[i] != null) {
+                if (iso != null) {
+                    vRowStatusBadges[i].setText("●  READY · " + formatGb(iso.length()));
+                    vRowStatusBadges[i].setTextColor(0xFF86EFAC);
+                    vRowStatusBadges[i].setBackground(makePillDrawable(0x3816A34A, 0x6622C55E, 8));
+                } else {
+                    vRowStatusBadges[i].setText("●  ISO MISSING");
+                    vRowStatusBadges[i].setTextColor(0xFFFCA5A5);
+                    vRowStatusBadges[i].setBackground(makePillDrawable(0x38DC2626, 0x66EF4444, 8));
+                }
             }
         }
     }
@@ -548,34 +858,496 @@ public final class LauncherActivity extends Activity {
                 card.setRotationY(rotY);
                 card.setAlpha(alpha);
             }
+
+            // Update Vertical Mode row cards
+            if (vRowCards[i] != null) {
+                vRowCards[i].setBackground(makeVerticalCardDrawable(center));
+                vRowAccentBars[i].setVisibility(center ? View.VISIBLE : View.INVISIBLE);
+                float vScale = center ? 1.025f : 0.96f;
+                float vAlpha = center ? 1.0f : 0.72f;
+                if (animate) {
+                    vRowCards[i].animate().scaleX(vScale).scaleY(vScale).alpha(vAlpha).setDuration(200L).start();
+                } else {
+                    vRowCards[i].setScaleX(vScale);
+                    vRowCards[i].setScaleY(vScale);
+                    vRowCards[i].setAlpha(vAlpha);
+                }
+            }
         }
 
-        updateBottomDock();
+        updateSelectedViews();
     }
 
-    private void updateBottomDock() {
+    private void updateSelectedViews() {
         GameEntry g = games[selectedIndex];
-        titleView.setText(g.title);
-        subtitleView.setText(g.subtitle);
+        File iso = g.playable ? ProjectStorage.findIsoForGame(this, g.id) : null;
 
-        if (!g.playable) {
-            playButton.setText("COMING SOON");
-            playButton.setBackground(makePlayButtonDrawable(false));
+        // Carousel footer
+        dockTitleView.setText(g.title);
+        dockSubtitleView.setText(g.subtitle);
+        if (iso != null) {
+            dockStatusBadge.setText("● READY · " + formatGb(iso.length()));
+            dockStatusBadge.setTextColor(0xFF86EFAC);
+            dockStatusBadge.setBackground(makePillDrawable(0x4416A34A, 0x7722C55E, 10));
         } else {
-            playButton.setText("▶   PLAY");
-            playButton.setBackground(makePlayButtonDrawable(true));
+            dockStatusBadge.setText("● NO ISO");
+            dockStatusBadge.setTextColor(0xFFFCA5A5);
+            dockStatusBadge.setBackground(makePillDrawable(0x44DC2626, 0x77EF4444, 10));
+        }
+        dockPlayButton.setText(g.playable ? "▶   PLAY" : "COMING SOON");
+        dockPlayButton.setBackground(makePlayButtonDrawable(g.playable));
+
+        // Vertical mode left hero
+        heroNumeralBadge.setText("SH " + g.numeral);
+        heroPlatformTag.setText(g.platformTag);
+        heroTitleView.setText(g.title);
+        heroSubtitleView.setText(g.subtitle);
+        heroPlayButton.setText(g.playable ? "▶   PLAY GAME" : "COMING SOON");
+        heroPlayButton.setBackground(makePlayButtonDrawable(g.playable));
+
+        heroChipsRow.removeAllViews();
+        for (String chip : g.featureChips) {
+            TextView tv = new TextView(this);
+            tv.setText(chip);
+            tv.setTextSize(9);
+            tv.setLetterSpacing(0.08f);
+            tv.setTypeface(Typeface.DEFAULT_BOLD);
+            tv.setTextColor(0xE8F1F5F9);
+            tv.setPadding(dp(9), dp(4), dp(9), dp(4));
+            tv.setBackground(makePillDrawable(0xA80E121B, 0x35FFFFFF, 8));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(6);
+            heroChipsRow.addView(tv, lp);
+        }
+
+        if (iso != null) {
+            heroIsoPill.setText("●  ISO READY  ·  " + iso.getName() + " (" + formatGb(iso.length()) + ")");
+            heroIsoPill.setTextColor(0xFF86EFAC);
+            heroIsoPill.setBackground(makePillDrawable(0x5514532D, 0x8822C55E, 10));
+        } else {
+            heroIsoPill.setText("●  ISO MISSING  ·  Tap to view /SilentHillCollection/");
+            heroIsoPill.setTextColor(0xFFFCA5A5);
+            heroIsoPill.setBackground(makePillDrawable(0x557F1D1D, 0x88EF4444, 10));
         }
     }
+
+    // =========================================================================
+    // Rich Frosted-Glass Visual Modal Sheets (BG / STORAGE / INFO)
+    // =========================================================================
+
+    private LinearLayout openModalCard(String badge, String title, String subtitle) {
+        modalLayer.removeAllViews();
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(20), dp(16), dp(20), dp(16));
+        card.setBackground(makeModalCardDrawable());
+        card.setClickable(true);
+
+        // Header bar
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout titleStack = new LinearLayout(this);
+        titleStack.setOrientation(LinearLayout.VERTICAL);
+
+        TextView b = new TextView(this);
+        b.setText(badge);
+        b.setTextSize(9);
+        b.setLetterSpacing(0.18f);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextColor(0xFFFCA5A5);
+        titleStack.addView(b);
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(17);
+        t.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+        t.setTextColor(Color.WHITE);
+        titleStack.addView(t);
+
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView s = new TextView(this);
+            s.setText(subtitle);
+            s.setTextSize(10);
+            s.setTextColor(0xB894A3B8);
+            titleStack.addView(s);
+        }
+        hdr.addView(titleStack, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView closeBtn = new TextView(this);
+        closeBtn.setText("✕");
+        closeBtn.setTextSize(13);
+        closeBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        closeBtn.setTextColor(0xFFE2E8F0);
+        closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setBackground(makePillDrawable(0x991E2430, 0x33FFFFFF, 16));
+        closeBtn.setOnClickListener(v -> dismissModalSheet());
+        hdr.addView(closeBtn, new LinearLayout.LayoutParams(dp(32), dp(32)));
+
+        card.addView(hdr);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(0x22FFFFFF);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        divLp.topMargin = dp(10);
+        divLp.bottomMargin = dp(12);
+        card.addView(divider, divLp);
+
+        ScrollView scroller = new ScrollView(this);
+        scroller.setVerticalScrollBarEnabled(false);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        scroller.addView(body);
+        card.addView(scroller, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        int maxW = Math.min(dp(500), Math.round(screenW * 0.78f));
+        int maxH = Math.min(dp(320), Math.round(screenH * 0.86f));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(maxW, maxH, Gravity.CENTER);
+        modalLayer.addView(card, lp);
+        modalLayer.setVisibility(View.VISIBLE);
+        modalLayer.setAlpha(0f);
+        modalLayer.animate().alpha(1f).setDuration(180L).start();
+        return body;
+    }
+
+    private void dismissModalSheet() {
+        if (modalLayer == null || modalLayer.getVisibility() != View.VISIBLE) return;
+        modalLayer.animate().alpha(0f).setDuration(140L).withEndAction(() -> {
+            modalLayer.setVisibility(View.GONE);
+            modalLayer.removeAllViews();
+        }).start();
+    }
+
+    private GradientDrawable makeModalCardDrawable() {
+        GradientDrawable gd = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] {0xF511131B, 0xF8090A0F});
+        gd.setCornerRadius(dp(18));
+        gd.setStroke(dp(1), 0x55EF4444);
+        return gd;
+    }
+
+    private void showBackgroundSheet() {
+        SharedPreferences sp = getSharedPreferences(LAUNCHER_PREFS, MODE_PRIVATE);
+        String type = sp.getString("type", "");
+        String activeModeLabel = "video".equals(type) ? "LOOPING VIDEO"
+                : ("image".equals(type) ? "CUSTOM IMAGE" : "DEFAULT ARTWORK");
+
+        LinearLayout body = openModalCard("APPEARANCE", "Launcher Background",
+                "Customize launcher backdrop with your own wallpaper or looping MP4 video");
+
+        // Top Visual Preview Banner
+        FrameLayout previewBox = new FrameLayout(this);
+        previewBox.setBackground(makePillDrawable(0xFF0A0C12, 0x44FFFFFF, 12));
+        previewBox.setClipToOutline(true);
+        previewBox.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(12));
+            }
+        });
+
+        ImageView previewImg = new ImageView(this);
+        previewImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        Bitmap previewBmp = customBgBitmap != null ? customBgBitmap : games[selectedIndex].posterBitmap;
+        if (previewBmp != null) previewImg.setImageBitmap(previewBmp);
+        previewBox.addView(previewImg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        View scrim = new View(this);
+        scrim.setBackgroundColor(0x66000000);
+        previewBox.addView(scrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        TextView modeChip = new TextView(this);
+        modeChip.setText("●  ACTIVE: " + activeModeLabel);
+        modeChip.setTextSize(10);
+        modeChip.setLetterSpacing(0.10f);
+        modeChip.setTypeface(Typeface.DEFAULT_BOLD);
+        modeChip.setTextColor(Color.WHITE);
+        modeChip.setPadding(dp(10), dp(5), dp(10), dp(5));
+        modeChip.setBackground(makePillDrawable(0xCCDC2626, 0x80FCA5A5, 10));
+        FrameLayout.LayoutParams mcLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
+        mcLp.leftMargin = dp(10);
+        mcLp.bottomMargin = dp(10);
+        previewBox.addView(modeChip, mcLp);
+
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(92));
+        pbLp.bottomMargin = dp(12);
+        body.addView(previewBox, pbLp);
+
+        // Visual Action Tiles Row
+        LinearLayout actionsRow = new LinearLayout(this);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionsRow.addView(makeActionTile("🖼", "Image", "JPG / PNG / WebP", true, v -> {
+            dismissModalSheet();
+            launchFilePicker("image/*", REQ_PICK_BG_IMAGE);
+        }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        actionsRow.addView(makeHSpacer(8));
+        actionsRow.addView(makeActionTile("▶", "Video Loop", "MP4 / WebM (≤80MB)", true, v -> {
+            dismissModalSheet();
+            launchFilePicker("video/*", REQ_PICK_BG_VIDEO);
+        }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        actionsRow.addView(makeHSpacer(8));
+        actionsRow.addView(makeActionTile("↺", "Reset", "Default Collection BG", false, v -> {
+            clearCustomBackground();
+            dismissModalSheet();
+            Toast.makeText(this, "Background dikembalikan ke default", Toast.LENGTH_SHORT).show();
+        }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        body.addView(actionsRow);
+    }
+
+    private LinearLayout makeActionTile(String icon, String title, String sub, boolean accent, View.OnClickListener click) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER_HORIZONTAL);
+        tile.setPadding(dp(10), dp(12), dp(10), dp(12));
+        tile.setBackground(makePillDrawable(accent ? 0xCC1A1219 : 0xCC12151E,
+                accent ? 0x66EF4444 : 0x2EFFFFFF, 12));
+        tile.setOnClickListener(click);
+
+        TextView ic = new TextView(this);
+        ic.setText(icon);
+        ic.setTextSize(18);
+        ic.setTextColor(accent ? 0xFFFCA5A5 : 0xFFE2E8F0);
+        tile.addView(ic);
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(12);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(Color.WHITE);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.topMargin = dp(4);
+        tile.addView(t, tLp);
+
+        TextView s = new TextView(this);
+        s.setText(sub);
+        s.setTextSize(9);
+        s.setTextColor(0xA894A3B8);
+        s.setGravity(Gravity.CENTER);
+        tile.addView(s);
+        return tile;
+    }
+
+    private void showStorageSheet() {
+        boolean permOk = ProjectStorage.hasAllFilesAccess(this);
+        LinearLayout body = openModalCard("STORAGE MANAGER", "Game Files & ISO Paths",
+                "Put your game ISOs in the folder below — auto-detected immediately");
+
+        // Folder Path & Permission Card
+        LinearLayout pathCard = new LinearLayout(this);
+        pathCard.setOrientation(LinearLayout.HORIZONTAL);
+        pathCard.setGravity(Gravity.CENTER_VERTICAL);
+        pathCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        pathCard.setBackground(makePillDrawable(0xCC121620, permOk ? 0x5522C55E : 0x77EF4444, 12));
+
+        LinearLayout pCol = new LinearLayout(this);
+        pCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView pLabel = new TextView(this);
+        pLabel.setText(permOk ? "●  STORAGE ACCESS GRANTED" : "●  STORAGE PERMISSION REQUIRED");
+        pLabel.setTextSize(9);
+        pLabel.setLetterSpacing(0.10f);
+        pLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        pLabel.setTextColor(permOk ? 0xFF86EFAC : 0xFFFCA5A5);
+        pCol.addView(pLabel);
+
+        TextView pVal = new TextView(this);
+        pVal.setText(ProjectStorage.COLLECTION_ROOT_DIR + "/");
+        pVal.setTextSize(11);
+        pVal.setTypeface(Typeface.MONOSPACE);
+        pVal.setTextColor(Color.WHITE);
+        pCol.addView(pVal);
+        pathCard.addView(pCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (!permOk) {
+            TextView grantBtn = new TextView(this);
+            grantBtn.setText("GRANT");
+            grantBtn.setTextSize(10);
+            grantBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            grantBtn.setTextColor(Color.WHITE);
+            grantBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+            grantBtn.setBackground(makePlayButtonDrawable(true));
+            grantBtn.setOnClickListener(v -> {
+                waitingForStorage = true;
+                ProjectStorage.requestAllFilesAccess(this);
+            });
+            pathCard.addView(grantBtn);
+        }
+
+        LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pcLp.bottomMargin = dp(10);
+        body.addView(pathCard, pcLp);
+
+        // Per-Game Visual Status Cards
+        for (GameEntry g : games) {
+            File iso = ProjectStorage.findIsoForGame(this, g.id);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(8), dp(12), dp(8));
+            row.setBackground(makePillDrawable(0xB80E1118, iso != null ? 0x4422C55E : 0x33FFFFFF, 11));
+
+            ImageView mini = new ImageView(this);
+            mini.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            if (g.posterBitmap != null) mini.setImageBitmap(g.posterBitmap);
+            mini.setClipToOutline(true);
+            mini.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(6));
+                }
+            });
+            LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(dp(34), dp(42));
+            mLp.rightMargin = dp(10);
+            row.addView(mini, mLp);
+
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+
+            TextView gt = new TextView(this);
+            gt.setText(g.title + " — " + g.subtitle);
+            gt.setTextSize(11);
+            gt.setTypeface(Typeface.DEFAULT_BOLD);
+            gt.setTextColor(Color.WHITE);
+            info.addView(gt);
+
+            TextView gd = new TextView(this);
+            gd.setText(iso != null ? (iso.getName() + "  (" + formatGb(iso.length()) + ")")
+                    : ("Not found · Drop ISO into /SilentHillCollection/"));
+            gd.setTextSize(9);
+            gd.setTypeface(Typeface.MONOSPACE);
+            gd.setTextColor(iso != null ? 0xFF86EFAC : 0xFFA1A1AA);
+            gd.setSingleLine(true);
+            gd.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            info.addView(gd);
+
+            row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView pill = new TextView(this);
+            pill.setText(iso != null ? "READY" : "MISSING");
+            pill.setTextSize(9);
+            pill.setTypeface(Typeface.DEFAULT_BOLD);
+            pill.setTextColor(iso != null ? 0xFF86EFAC : 0xFFFCA5A5);
+            pill.setPadding(dp(8), dp(3), dp(8), dp(3));
+            pill.setBackground(makePillDrawable(iso != null ? 0x3816A34A : 0x38DC2626,
+                    iso != null ? 0x6622C55E : 0x66EF4444, 8));
+            row.addView(pill);
+
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rLp.bottomMargin = dp(7);
+            body.addView(row, rLp);
+        }
+
+        // Bottom Rescan CTA
+        TextView rescan = new TextView(this);
+        rescan.setText("↻   RESCAN STORAGE");
+        rescan.setTextSize(11);
+        rescan.setLetterSpacing(0.12f);
+        rescan.setTypeface(Typeface.DEFAULT_BOLD);
+        rescan.setTextColor(Color.WHITE);
+        rescan.setGravity(Gravity.CENTER);
+        rescan.setPadding(dp(16), dp(10), dp(16), dp(10));
+        rescan.setBackground(makePlayButtonDrawable(true));
+        rescan.setOnClickListener(v -> {
+            refreshIsoStatuses();
+            updateSelectedViews();
+            showStorageSheet();
+            Toast.makeText(this, "Storage rescanned", Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rsLp.topMargin = dp(4);
+        body.addView(rescan, rsLp);
+    }
+
+    private void showInfoSheet() {
+        LinearLayout body = openModalCard("ABOUT COLLECTION", "Silent Hill Collection",
+                "Native ARM64 Static Recompilation Engine · Vulkan 1.1+ · Isolated Processes");
+
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.HORIZONTAL);
+        grid.addView(makeInfoTile("SH2", "Xbox XDK 3925", "50–60 FPS · OTS TPP"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        grid.addView(makeHSpacer(8));
+        grid.addView(makeInfoTile("SH3", "PS2 SLUS-20622", "544 VU1 + IOP AOT"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        grid.addView(makeHSpacer(8));
+        grid.addView(makeInfoTile("SH4", "Xbox XDK 5849", "50–60 FPS · Room 302"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gLp.bottomMargin = dp(10);
+        body.addView(grid, gLp);
+
+        LinearLayout featCard = new LinearLayout(this);
+        featCard.setOrientation(LinearLayout.VERTICAL);
+        featCard.setPadding(dp(14), dp(10), dp(14), dp(10));
+        featCard.setBackground(makePillDrawable(0xB80E1118, 0x2EFFFFFF, 12));
+
+        String[] feats = new String[] {
+                "✦  Dual Launcher Modes: 3D Reflection Carousel & Vertical Banner List",
+                "✦  AAA Mobile Per-Game Touch Controls + Full Physical Gamepad Support",
+                "✦  Vulkan 1.1+ Pipeline Cache, Hybrid Frame Pacer & Clang PGO Ready",
+                "✦  Custom Wallpaper / Looping MP4 Background & Isolated Per-Game Saves"
+        };
+        for (String line : feats) {
+            TextView tv = new TextView(this);
+            tv.setText(line);
+            tv.setTextSize(10);
+            tv.setTextColor(0xDCE2E8F0);
+            tv.setPadding(0, dp(3), 0, dp(3));
+            featCard.addView(tv);
+        }
+        body.addView(featCard);
+    }
+
+    private LinearLayout makeInfoTile(String code, String sub, String detail) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setPadding(dp(10), dp(10), dp(10), dp(10));
+        tile.setBackground(makePillDrawable(0xCC14111A, 0x55EF4444, 11));
+
+        TextView c = new TextView(this);
+        c.setText(code);
+        c.setTextSize(15);
+        c.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+        c.setTextColor(0xFFFCA5A5);
+        tile.addView(c);
+
+        TextView s = new TextView(this);
+        s.setText(sub);
+        s.setTextSize(10);
+        s.setTypeface(Typeface.DEFAULT_BOLD);
+        s.setTextColor(Color.WHITE);
+        tile.addView(s);
+
+        TextView d = new TextView(this);
+        d.setText(detail);
+        d.setTextSize(9);
+        d.setTextColor(0xB094A3B8);
+        tile.addView(d);
+        return tile;
+    }
+
+    // =========================================================================
+    // Launch, Permissions & Background Media Handling
+    // =========================================================================
 
     private void launchSelectedGame() {
         GameEntry g = games[selectedIndex];
         if (!g.playable || g.activityClass == null) {
-            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("Silent Hill 3 — Coming Soon")
-                    .setMessage("Silent Hill 3 was never released on Original Xbox (PS2 / PC only).\n\n"
-                            + "Silent Hill 2: Restless Dreams and Silent Hill 4: The Room are natively playable right now on Vulkan 1.1+ with Free OTS TPP camera & 60/90 FPS!")
-                    .setPositiveButton("OK", null)
-                    .show();
+            Toast.makeText(this, g.title + " — Coming Soon", Toast.LENGTH_SHORT).show();
             return;
         }
         if (!ProjectStorage.hasAllFilesAccess(this)) {
@@ -584,18 +1356,8 @@ public final class LauncherActivity extends Activity {
         }
         File iso = ProjectStorage.findIsoForGame(this, g.id);
         if (iso == null) {
-            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle(g.title + " — ISO Belum Ditemukan")
-                    .setMessage("Letakkan file ISO Original Xbox untuk " + g.title + " di salah satu folder berikut:\n\n"
-                            + "• " + ProjectStorage.COLLECTION_ROOT_DIR + "/\n"
-                            + "• " + ProjectStorage.LEGACY_SH2_DIR + "/ (untuk SH2)\n\n"
-                            + "Setelah file ISO diletakkan, tekan PLAY lagi.")
-                    .setPositiveButton("Refresh", (d, w) -> {
-                        refreshIsoStatuses();
-                        updateBottomDock();
-                    })
-                    .setNegativeButton("Tutup", null)
-                    .show();
+            showStorageSheet();
+            Toast.makeText(this, g.title + " ISO belum ditemukan", Toast.LENGTH_SHORT).show();
             return;
         }
 
@@ -621,28 +1383,6 @@ public final class LauncherActivity extends Activity {
                 .show();
     }
 
-    private void showCustomBackgroundDialog() {
-        String[] items = new String[] {
-                "Pilih Gambar Background (JPG / PNG)",
-                "Pilih Video Background (MP4 Looping)",
-                "Reset ke Default"
-        };
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Custom Background Launcher")
-                .setItems(items, (d, which) -> {
-                    if (which == 0) {
-                        launchFilePicker("image/*", REQ_PICK_BG_IMAGE);
-                    } else if (which == 1) {
-                        launchFilePicker("video/*", REQ_PICK_BG_VIDEO);
-                    } else {
-                        clearCustomBackground();
-                        Toast.makeText(this, "Background dikembalikan ke default", Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .setNegativeButton("Batal", null)
-                .show();
-    }
-
     private void launchFilePicker(String mime, int reqCode) {
         try {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -663,7 +1403,7 @@ public final class LauncherActivity extends Activity {
         if (requestCode == REQ_PICK_BG_IMAGE) {
             File out = new File(getFilesDir(), "custom_launcher_bg.img");
             if (copyUriToFile(uri, out, 25L * 1024L * 1024L)) {
-                SharedPreferences sp = getSharedPreferences(BG_PREFS, MODE_PRIVATE);
+                SharedPreferences sp = getSharedPreferences(LAUNCHER_PREFS, MODE_PRIVATE);
                 sp.edit().putString("type", "image").putString("path", out.getAbsolutePath()).apply();
                 applySavedCustomBackground();
                 Toast.makeText(this, "Background gambar diterapkan!", Toast.LENGTH_SHORT).show();
@@ -673,7 +1413,7 @@ public final class LauncherActivity extends Activity {
         } else if (requestCode == REQ_PICK_BG_VIDEO) {
             File out = new File(getFilesDir(), "custom_launcher_bg.mp4");
             if (copyUriToFile(uri, out, 80L * 1024L * 1024L)) {
-                SharedPreferences sp = getSharedPreferences(BG_PREFS, MODE_PRIVATE);
+                SharedPreferences sp = getSharedPreferences(LAUNCHER_PREFS, MODE_PRIVATE);
                 sp.edit().putString("type", "video").putString("path", out.getAbsolutePath()).apply();
                 applySavedCustomBackground();
                 Toast.makeText(this, "Background video diterapkan!", Toast.LENGTH_SHORT).show();
@@ -714,7 +1454,8 @@ public final class LauncherActivity extends Activity {
         }
         new File(getFilesDir(), "custom_launcher_bg.img").delete();
         new File(getFilesDir(), "custom_launcher_bg.mp4").delete();
-        getSharedPreferences(BG_PREFS, MODE_PRIVATE).edit().clear().apply();
+        getSharedPreferences(LAUNCHER_PREFS, MODE_PRIVATE).edit()
+                .remove("type").remove("path").apply();
         if (backdropView != null) {
             backdropView.setVideoBackgroundActive(false);
             Bitmap defBg = loadDefaultLauncherBackground();
@@ -725,7 +1466,7 @@ public final class LauncherActivity extends Activity {
 
     private void applySavedCustomBackground() {
         if (backdropView == null) return;
-        SharedPreferences sp = getSharedPreferences(BG_PREFS, MODE_PRIVATE);
+        SharedPreferences sp = getSharedPreferences(LAUNCHER_PREFS, MODE_PRIVATE);
         String type = sp.getString("type", "");
         String path = sp.getString("path", "");
 
@@ -835,11 +1576,8 @@ public final class LauncherActivity extends Activity {
         float videoAspect = (float) vw / vh;
         float viewAspect = (float) sw / sh;
         float scaleX = 1f, scaleY = 1f;
-        if (videoAspect > viewAspect) {
-            scaleX = videoAspect / viewAspect;
-        } else {
-            scaleY = viewAspect / videoAspect;
-        }
+        if (videoAspect > viewAspect) scaleX = videoAspect / viewAspect;
+        else scaleY = viewAspect / videoAspect;
         Matrix m = new Matrix();
         m.setScale(scaleX, scaleY, sw * 0.5f, sh * 0.5f);
         videoBgView.setTransform(m);
@@ -853,68 +1591,34 @@ public final class LauncherActivity extends Activity {
         }
     }
 
-    private void showStorageInfoDialog() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Auto-Scan Folders:\n")
-                .append("• ").append(ProjectStorage.COLLECTION_ROOT_DIR).append("/\n")
-                .append("• ").append(ProjectStorage.LEGACY_SH2_DIR).append("/ (existing SH2 saves preserved)\n\n")
-                .append("Silent Hill 2:\n  ").append(ProjectStorage.describeIsoForGame(this, ProjectStorage.GAME_SH2)).append("\n\n")
-                .append("Silent Hill 3 (PS2):\n  ").append(ProjectStorage.describeIsoForGame(this, ProjectStorage.GAME_SH3)).append("\n\n")
-                .append("Silent Hill 4:\n  ").append(ProjectStorage.describeIsoForGame(this, ProjectStorage.GAME_SH4));
-
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Storage & ISO Status")
-                .setMessage(sb.toString())
-                .setPositiveButton("Rescan", (d, w) -> {
-                    refreshIsoStatuses();
-                    updateBottomDock();
-                })
-                .setNeutralButton("Storage Permission", (d, w) -> {
-                    waitingForStorage = true;
-                    ProjectStorage.requestAllFilesAccess(this);
-                })
-                .setNegativeButton("Close", null)
-                .show();
-    }
-
-    private void showAboutDialog() {
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Silent Hill Collection")
-                .setMessage("Native ARM64 Static Recompilation Engine (Vulkan 1.1+)\n\n"
-                        + "• Silent Hill 2: Restless Dreams (Xbox XDK 3925)\n"
-                        + "• Silent Hill 4: The Room (Xbox XDK 5849)\n"
-                        + "• Silent Hill 3 (Planned Future Update)\n\n"
-                        + "Features:\n"
-                        + "• Free Over-The-Shoulder TPP Camera + Native Wall Collision\n"
-                        + "• 30 / 60 / 90 FPS + Custom FOV Slider\n"
-                        + "• Isolated Per-Game Processes (:sh2 & :sh4)\n"
-                        + "• Minimalist Touch Controls & Full Physical Gamepad Support")
-                .setPositiveButton("OK", null)
-                .show();
-    }
+    // =========================================================================
+    // Touch Swipe & Physical Gamepad Navigation
+    // =========================================================================
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        switch (ev.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                touchDownX = ev.getX();
-                touchDownY = ev.getY();
-                swipeConsumed = false;
-                break;
-            case MotionEvent.ACTION_MOVE:
-                if (!swipeConsumed) {
-                    float dx = ev.getX() - touchDownX;
-                    float dy = ev.getY() - touchDownY;
-                    if (Math.abs(dx) > dp(42) && Math.abs(dx) > Math.abs(dy) * 1.4f) {
-                        swipeConsumed = true;
-                        if (dx < 0 && selectedIndex < games.length - 1) {
-                            selectGame(selectedIndex + 1, true);
-                        } else if (dx > 0 && selectedIndex > 0) {
-                            selectGame(selectedIndex - 1, true);
+        if (modalLayer != null && modalLayer.getVisibility() == View.VISIBLE) {
+            return super.dispatchTouchEvent(ev);
+        }
+        if (!verticalMode) {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    touchDownX = ev.getX();
+                    touchDownY = ev.getY();
+                    swipeConsumed = false;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!swipeConsumed) {
+                        float dx = ev.getX() - touchDownX;
+                        float dy = ev.getY() - touchDownY;
+                        if (Math.abs(dx) > dp(42) && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+                            swipeConsumed = true;
+                            if (dx < 0 && selectedIndex < games.length - 1) selectGame(selectedIndex + 1, true);
+                            else if (dx > 0 && selectedIndex > 0) selectGame(selectedIndex - 1, true);
                         }
                     }
-                }
-                break;
+                    break;
+            }
         }
         return super.dispatchTouchEvent(ev);
     }
@@ -923,11 +1627,22 @@ public final class LauncherActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             int code = event.getKeyCode();
-            if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_BUTTON_L1) {
+            if (modalLayer != null && modalLayer.getVisibility() == View.VISIBLE) {
+                if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_B) {
+                    dismissModalSheet();
+                    return true;
+                }
+                return super.dispatchKeyEvent(event);
+            }
+            boolean prev = (!verticalMode && (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_BUTTON_L1))
+                    || (verticalMode && (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_BUTTON_L1));
+            boolean next = (!verticalMode && (code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_BUTTON_R1))
+                    || (verticalMode && (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_BUTTON_R1));
+            if (prev) {
                 if (selectedIndex > 0) selectGame(selectedIndex - 1, true);
                 return true;
             }
-            if (code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_BUTTON_R1) {
+            if (next) {
                 if (selectedIndex < games.length - 1) selectGame(selectedIndex + 1, true);
                 return true;
             }
@@ -938,6 +1653,10 @@ public final class LauncherActivity extends Activity {
             }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private static String formatGb(long bytes) {
+        return String.format(Locale.US, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0));
     }
 
     private int dp(int v) {

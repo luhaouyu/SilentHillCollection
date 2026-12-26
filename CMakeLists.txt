@@ -318,9 +318,10 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
         )
         target_link_libraries(ps2pcsx2gs PRIVATE glslang glslang-default-resource-limits SPIRV log dl)
 
-        # --- Statically recompiled SH3 MIPS R5900 code ---
-        add_library(ps2game_sh3 STATIC ${PS2_SH3_UNITS})
-        target_include_directories(ps2game_sh3 PRIVATE "${PS2_GENERATED_SH3}")
+        # --- Statically recompiled SH3 MIPS R5900 + VU1 code ---
+        file(GLOB PS2_SH3_VU_UNITS "${REPO}/generated/sh3_vu/*.cpp")
+        add_library(ps2game_sh3 STATIC ${PS2_SH3_UNITS} ${PS2_SH3_VU_UNITS})
+        target_include_directories(ps2game_sh3 PRIVATE "${PS2_GENERATED_SH3}" "${REPO}/generated/sh3_vu")
         target_link_libraries(ps2game_sh3 PUBLIC ps2runtime)
         target_compile_options(ps2game_sh3 PRIVATE -O3 -w -Wno-unused-label -Wno-unused-variable)
 
@@ -328,6 +329,9 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
         add_library(sh3recomp SHARED ${REPO}/engine/games/sh3/sh3_android.cpp)
         target_include_directories(sh3recomp PRIVATE ${PS2_SDK}/runtime/include ${PS2_SDK}/runtime/src)
         target_compile_definitions(sh3recomp PRIVATE PS2_GS_PCSX2=1)
+        if(PS2_SH3_VU_UNITS)
+            target_compile_definitions(sh3recomp PRIVATE PS2_HAS_SH3_VU=1)
+        endif()
         target_compile_options(sh3recomp PRIVATE -O3 -w)
         target_link_libraries(sh3recomp PRIVATE
             ps2game_sh3

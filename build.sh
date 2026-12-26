@@ -65,6 +65,20 @@ if [ -f assets/sh3/SLUS_206.22 ]; then
         echo "=== Recompiling Silent Hill 3 (PS2 SLUS-20622) MIPS R5900 -> C++ ==="
         "$TOOLS_BUILD/eerecomp" assets/sh3/SLUS_206.22 --out generated/sh3 --stats
     fi
+    mkdir -p generated/sh3_vu
+    if [ ! -x "$TOOLS_BUILD/vurecomp" ]; then
+        echo "=== Building host PS2 vurecomp tool ==="
+        CXX_HOST="${CXX:-clang++}"
+        command -v "$CXX_HOST" >/dev/null 2>&1 || CXX_HOST="g++"
+        "$CXX_HOST" -std=c++20 -O2 -Isdk_ps2/runtime/include \
+            sdk_ps2/recomp/vurecomp.cpp \
+            sdk_ps2/recomp/vurecomp_gen.cpp \
+            -o "$TOOLS_BUILD/vurecomp"
+    fi
+    if [ -z "$(ls -A generated/sh3_vu/*.cpp 2>/dev/null || true)" ]; then
+        echo "=== Extracting & AOT-recompiling Silent Hill 3 VU1 microprograms ==="
+        "$TOOLS_BUILD/vurecomp" - generated/sh3_vu --elf assets/sh3/SLUS_206.22 || true
+    fi
 fi
 
 # Ensure SDL3 sources exist BEFORE Gradle configures sourceSets

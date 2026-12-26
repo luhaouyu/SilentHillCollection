@@ -122,6 +122,12 @@ std::unique_ptr<GSTextureVK> GSTextureVK::Create(Usage usage, Format format, int
 			VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT :
 			VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
 	}
+#ifdef __ANDROID__
+	else if (IsRenderTargetOrDepthStencil(usage) && !GSDeviceVK::GetInstance()->UseFeedbackLoopLayout())
+	{
+		ici.usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+	}
+#endif
 
 	if (IsDepthStencil(usage))
 	{

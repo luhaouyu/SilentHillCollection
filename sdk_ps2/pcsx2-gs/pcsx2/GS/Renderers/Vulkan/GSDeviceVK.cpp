@@ -2788,18 +2788,9 @@ bool GSDeviceVK::CheckFeatures()
 	//const bool isAMD = (vendorID == 0x1002 || vendorID == 0x1022);
 	//const bool isNVIDIA = (vendorID == 0x10DE);
 
-#ifdef __ANDROID__
-	// ARM Mali Vulkan drivers (e.g. Mali-G57 r49p1) segfault inside vkCmdPushDescriptorSetKHR (+0x6c)
-	// when pushing VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT without VK_EXT_attachment_feedback_loop_layout.
-	// Only enable texture_barrier/framebuffer_fetch on Android when feedback loop layout (SAMPLED_IMAGE) is supported.
-	m_features.texture_barrier = UseFeedbackLoopLayout() && (GSConfig.OverrideTextureBarriers != 0);
-	m_features.framebuffer_fetch =
-		m_features.texture_barrier && m_optional_extensions.vk_ext_rasterization_order_attachment_access && !GSConfig.DisableFramebufferFetch;
-#else
 	m_features.framebuffer_fetch =
 		m_optional_extensions.vk_ext_rasterization_order_attachment_access && !GSConfig.DisableFramebufferFetch;
 	m_features.texture_barrier = GSConfig.OverrideTextureBarriers != 0;
-#endif
 	m_features.multidraw_fb_copy = false;
 	m_features.broken_point_sampler = false;
 

@@ -1655,6 +1655,12 @@ std::atomic<float> g_gpu_load{-1};
 bool VulkanBackend::Init(uint32_t width, uint32_t height) {
     guest_w_ = width;
     guest_h_ = height;
+    if (dev_ != VK_NULL_HANDLE) {
+        scale_ = app::RenderScale(guest_h_);
+        LOGI("vulkan: guest resolution updated to %ux%u (screen %ux%u, scale %.3f)",
+             width, height, swap_extent_.width, swap_extent_.height, scale_);
+        return true;
+    }
     br::shader::Init(br::storage::Paths().shader_cache);
     if (!CreateInstance() || !CreateSurface() || !PickDevice() || !CreateDevice()) return false;
     alloc_.Init(pd_, dev_);

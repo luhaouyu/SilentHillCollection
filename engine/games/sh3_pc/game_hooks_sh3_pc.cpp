@@ -2,6 +2,20 @@
 #include "app/app.h"
 #include "core/config.h"
 #include "core/log.h"
+#include "kernel/kernel.h"
+#include "kernel/memory.h"
+#include "x86_recomp_shared.h"
+
+X86_EXTERN_FUNC(__imp__sub_0063B6AA);
+
+// Force D3DXCpuOptimizations(FALSE) so SH3 uses the 100% pure x87/C D3DX8 math table (0x007258C0,
+// all 57 functions statically recompiled) instead of unimplemented 3DNow!/SSE2/unlisted SIMD routines.
+X86_FUNC(sub_0063B6AA) {
+    if (mem::IsCommitted(ctx.esp + 4u)) {
+        kernel::W32(ctx.esp + 4u, 0u);
+    }
+    __imp__sub_0063B6AA(ctx, base);
+}
 
 namespace app {
 

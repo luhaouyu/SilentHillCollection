@@ -477,15 +477,17 @@ WIN32_STDCALL(CreateThread, 6) {
     h->kind = HandleKind::Thread;
     h->kobj = t;
     uint32_t hid = AllocHandle(h);
-    if (!suspended) kernel::StartThread(t);
+    // StartThread registers the thread and parks it on resume_cv if suspended==true
+    kernel::StartThread(t);
     return hid;
 }
 WIN32_STDCALL(ResumeThread, 1) {
     auto h = LookupHandle(a[0]);
     if (h && h->kobj && h->kobj->type == ObjType::Thread) {
         auto t = std::static_pointer_cast<Thread>(h->kobj);
-        if (t->suspend.load() > 0) kernel::Resume(*t);
-        else kernel::StartThread(t);
+        uint32_t prev = uint32_t(std::max<int>(t->suspend.load(), 0));
+        kernel::Resume(*t);
+        return prev;
     }
     return 0u;
 }
@@ -582,24 +584,46 @@ WIN32_STDCALL(ReadFile, 5) {
     auto h = LookupHandle(a[0]);
     if (!h || !h->fp) { tl_last_err = 6u; return 0u; }
     uint32_t buf = a[1], n = a[2], out_read = a[3], ov = a[4];
-    if (ov && mem::IsCommitted(ov + 12u)) {
+    if (ov && mem::IsCommitted(ov + 16u)) {
         uint64_t off = uint64_t(R32(ov + 8u)) | (uint64_t(R32(ov + 12u)) << 32);
         std::fseek(h->fp, long(off), SEEK_SET);
     }
     size_t got = std::fread(HostPtr(buf), 1, n, h->fp);
     if (out_read && mem::IsCommitted(out_read)) W32(out_read, uint32_t(got));
+    if (ov && mem::IsCommitted(ov + 20u)) {
+        W32(ov + 0u, 0u);               // Internal = STATUS_SUCCESS
+        W32(ov + 4u, uint32_t(got));    // InternalHigh = bytes transferred
+        uint32_t hev = R32(ov + 16u);
+        if (hev) {
+            if (auto eh = LookupHandle(hev); eh && eh->kobj) kernel::SetEvent(*eh->kobj);
+        }
+    }
+    tl_last_err = 0;
     return 1u;
 }
 WIN32_STDCALL(WriteFile, 5) {
     auto h = LookupHandle(a[0]);
-    uint32_t buf = a[1], n = a[2], out_written = a[3];
+    uint32_t buf = a[1], n = a[2], out_written = a[3], ov = a[4];
     if (a[0] == 0xFFFFFFF5u || a[0] == 0xFFFFFFF4u) {
         if (out_written && mem::IsCommitted(out_written)) W32(out_written, n);
         return 1u;
     }
     if (!h || !h->fp) { tl_last_err = 6u; return 0u; }
+    if (ov && mem::IsCommitted(ov + 16u)) {
+        uint64_t off = uint64_t(R32(ov + 8u)) | (uint64_t(R32(ov + 12u)) << 32);
+        std::fseek(h->fp, long(off), SEEK_SET);
+    }
     size_t put = std::fwrite(HostPtr(buf), 1, n, h->fp);
     if (out_written && mem::IsCommitted(out_written)) W32(out_written, uint32_t(put));
+    if (ov && mem::IsCommitted(ov + 20u)) {
+        W32(ov + 0u, 0u);
+        W32(ov + 4u, uint32_t(put));
+        uint32_t hev = R32(ov + 16u);
+        if (hev) {
+            if (auto eh = LookupHandle(hev); eh && eh->kobj) kernel::SetEvent(*eh->kobj);
+        }
+    }
+    tl_last_err = 0;
     return 1u;
 }
 WIN32_STDCALL(SetFilePointer, 4) {
@@ -632,7 +656,13 @@ WIN32_STDCALL(SetEndOfFile, 1) { return 1u; }
 WIN32_STDCALL(GetFileType, 1) { return (a[0] >= 0xFFFFFFF4u) ? 2u : 1u; }
 WIN32_STDCALL(GetStdHandle, 1) { return a[0]; }
 WIN32_STDCALL(SetStdHandle, 2) { return 1u; }
-WIN32_STDCALL(GetOverlappedResult, 4) { return 1u; }
+WIN32_STDCALL(GetOverlappedResult, 4) {
+    uint32_t ov = a[1], out_xfer = a[2];
+    uint32_t xfer = (ov && mem::IsCommitted(ov + 8u)) ? R32(ov + 4u) : 0u;
+    if (out_xfer && mem::IsCommitted(out_xfer)) W32(out_xfer, xfer);
+    tl_last_err = 0;
+    return 1u;
+}
 WIN32_STDCALL(GetFileAttributesA, 1) {
     std::string raw = ReadCString(a[0]);
     std::string host = ResolveWinPath(raw, false);

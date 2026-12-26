@@ -1075,6 +1075,7 @@ WIN32_STDCALL(Dev_Reset, 2) {
     if (!h) h = 480;
     if (g_backend) g_backend->Flush();
     InitBackBuffers(w, h, fmt);
+    // Keep existing Vulkan swapchain/device alive (VulkanBackend::Init handles guest resize safely if called)
     if (g_backend) g_backend->Init(g_bb_width, g_bb_height);
     LOGI("win32/d3d8: Reset(%ux%u fmt=%u)", g_bb_width, g_bb_height, g_bb_format);
     return D3D_OK;

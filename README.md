@@ -41,12 +41,22 @@ Every title runs as a **100% Ahead-Of-Time (AOT) statically recompiled native AR
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/launcher_custom_bg.png" alt="Custom Background Launcher" /><br/>
-      <sub><b>Custom Launcher Background</b> — Pick any Image (JPG/PNG/WEBP) or Looping Video (MP4)</sub>
+      <img src="docs/screenshots/sh2_tpp.png" alt="Silent Hill 2 OTS TPP Camera 60 FPS" /><br/>
+      <sub><b>Silent Hill 2: Restless Dreams</b> — Free OTS TPP Camera locked at 60 FPS on Mali-G57</sub>
     </td>
     <td align="center" width="50%">
+      <img src="docs/screenshots/sh3_title.png" alt="Silent Hill 3 PS2 Native Recomp 62 FPS" /><br/>
+      <sub><b>Silent Hill 3 (PS2 Native Recomp)</b> — Running at 60+ FPS via ARM64 AOT + Vulkan GS</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
       <img src="docs/screenshots/sh4_room302.png" alt="Silent Hill 4 Room 302 60 FPS" /><br/>
-      <sub><b>Silent Hill 4: Room 302</b> — Locked 60 FPS on Mali-G57 (UNISOC T7250)</sub>
+      <sub><b>Silent Hill 4: The Room</b> — Room 302 locked at 60 FPS on UNISOC T7250 / Mali-G57</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/launcher_custom_bg.png" alt="Custom Background Launcher" /><br/>
+      <sub><b>Custom Launcher Background</b> — Pick any Image (JPG/PNG/WEBP) or Looping Video (MP4)</sub>
     </td>
   </tr>
   <tr>
@@ -56,7 +66,7 @@ Every title runs as a **100% Ahead-Of-Time (AOT) statically recompiled native AR
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/launcher.png" alt="3-Game Carousel Launcher" /><br/>
-      <sub><b>3-Game Collection Carousel</b> — Mirror reflections, swipe & gamepad navigation</sub>
+      <sub><b>3-Game Collection Carousel</b> — Mirror reflections, swipe & physical gamepad navigation</sub>
     </td>
   </tr>
 </table>

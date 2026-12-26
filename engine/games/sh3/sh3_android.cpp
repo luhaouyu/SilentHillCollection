@@ -584,12 +584,14 @@ int SDL_main(int, char**) {
     setenv("PS2_VU_LIVE", "0", 1);
     setenv("PS2_IOP_LIVE", "0", 1);
     setenv("PS2_EE_LIVE", "0", 1);
+    setenv("PS2_EE_INTERP", "1", 1);  // Allow dynamic PS2 overlays (e.g. SH3 New Game 0x01F70870) via Tier-1/interp!
     setenv("PS2_RECORD", "0", 1);
 
     ps2::read_switches();
     ps2::g_options.disc_path = iso;
     ps2::g_options.disc_program = true;
     ps2::g_options.pal = false;  // NTSC 60 Hz (SLUS-20622)
+    ps2::g_options.language = 1; // English (fixes Japanese Memory Card prompt)
     ps2::g_options.rate_forced = true;
     ps2::g_options.widescreen = (init_aspect != 0);
     ps2::g_options.memcard_path = proj_dir + "/mc0.ps2";

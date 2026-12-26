@@ -178,6 +178,7 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
             ${PS2_SDK}/runtime/src/gs/gif.cpp
             ${PS2_SDK}/runtime/src/gs/queue.cpp
             ${PS2_SDK}/runtime/src/gs/raster.cpp
+            ${PS2_SDK}/runtime/src/gs/gpu/pcsx2tex.cpp
             ${PS2_SDK}/runtime/src/iop/cpu.cpp
             ${PS2_SDK}/runtime/src/iop/iop_live.cpp
             ${PS2_SDK}/runtime/src/iop/kernel.cpp

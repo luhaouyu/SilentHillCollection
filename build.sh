@@ -44,6 +44,29 @@ if [ ! -f generated/sh4/x86_func_mapping.cpp ]; then
     "$TOOLS_BUILD/xbe_recomp" config/silenthill4.toml --xdk sdk/xdk
 fi
 
+# Recompile Silent Hill 3 (PS2 SLUS-20622) via ps2-native-recomp eerecomp if ELF is present
+if [ -f assets/sh3/SLUS_206.22 ]; then
+    mkdir -p "$TOOLS_BUILD" generated/sh3
+    if [ ! -x "$TOOLS_BUILD/eerecomp" ]; then
+        echo "=== Building host PS2 eerecomp tool ==="
+        CXX_HOST="${CXX:-clang++}"
+        command -v "$CXX_HOST" >/dev/null 2>&1 || CXX_HOST="g++"
+        "$CXX_HOST" -std=c++20 -O2 -Isdk_ps2/runtime/include \
+            sdk_ps2/recomp/main.cpp \
+            sdk_ps2/recomp/r5900.cpp \
+            sdk_ps2/recomp/elf.cpp \
+            sdk_ps2/recomp/analysis.cpp \
+            sdk_ps2/recomp/codegen.cpp \
+            sdk_ps2/recomp/eerecomp_gen.cpp \
+            sdk_ps2/recomp/snr2.cpp \
+            -o "$TOOLS_BUILD/eerecomp"
+    fi
+    if [ -z "$(ls -A generated/sh3/*.cpp 2>/dev/null || true)" ]; then
+        echo "=== Recompiling Silent Hill 3 (PS2 SLUS-20622) MIPS R5900 -> C++ ==="
+        "$TOOLS_BUILD/eerecomp" assets/sh3/SLUS_206.22 --out generated/sh3 --stats
+    fi
+fi
+
 # Ensure SDL3 sources exist BEFORE Gradle configures sourceSets
 if [ ! -f "$ROOT/third_party/SDL/CMakeLists.txt" ]; then
     mkdir -p "$ROOT/third_party"

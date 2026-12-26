@@ -44,28 +44,40 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             "platforms;android-34" "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION"
 
-      - name: Decrypt SH2 & SH4 default.xbe
+      - name: Decrypt SH2, SH3 & SH4 executables
         env:
           XBE_KEY: ${{ secrets.XBE_KEY }}
+          SH3_ELF_KEY: ${{ secrets.SH3_ELF_KEY }}
         run: |
           if [ -z "$XBE_KEY" ]; then echo "::error::Missing XBE_KEY secret"; exit 1; fi
+          if [ -z "$SH3_ELF_KEY" ]; then echo "::error::Missing SH3_ELF_KEY secret"; exit 1; fi
           if [ ! -f ci/sh2_default.xbe.enc ]; then echo "::error::Missing ci/sh2_default.xbe.enc"; exit 1; fi
+          if [ ! -f ci/sh3_elf.enc ]; then echo "::error::Missing ci/sh3_elf.enc"; exit 1; fi
           if [ ! -f ci/sh4_default.xbe.enc ]; then echo "::error::Missing ci/sh4_default.xbe.enc"; exit 1; fi
-          mkdir -p assets/sh2 assets/sh4
+          mkdir -p assets/sh2 assets/sh3 assets/sh4
           printf '%s' "$XBE_KEY" | tr -d '\r\n' > "$RUNNER_TEMP/xbe.key"
+          printf '%s' "$SH3_ELF_KEY" | tr -d '\r\n' > "$RUNNER_TEMP/sh3.key"
 
           openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
             -in ci/sh2_default.xbe.enc -out assets/sh2/default.xbe -pass "file:$RUNNER_TEMP/xbe.key"
           openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
             -in ci/sh4_default.xbe.enc -out assets/sh4/default.xbe -pass "file:$RUNNER_TEMP/xbe.key"
-          rm -f "$RUNNER_TEMP/xbe.key"
+          openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
+            -in ci/sh3_elf.enc -out assets/sh3/SLUS_206.22 -pass "file:$RUNNER_TEMP/sh3.key"
+          rm -f "$RUNNER_TEMP/xbe.key" "$RUNNER_TEMP/sh3.key"
 
           sha2=$(sha1sum assets/sh2/default.xbe | cut -d' ' -f1)
+          sha3=$(sha1sum assets/sh3/SLUS_206.22 | cut -d' ' -f1)
           sha4=$(sha1sum assets/sh4/default.xbe | cut -d' ' -f1)
           echo "SH2 default.xbe SHA-1: $sha2"
+          echo "SH3 SLUS_206.22 SHA-1: $sha3"
           echo "SH4 default.xbe SHA-1: $sha4"
           if [ "$sha2" != "d17c832b5a2ea08ec98360e2e5e16e012793caa2" ]; then
             echo "::error::SHA-1 mismatch for Silent Hill 2 default.xbe"
+            exit 1
+          fi
+          if [ "$sha3" != "dbb94538294b21be38035c0ce6b78354bdfdf2a7" ]; then
+            echo "::error::SHA-1 mismatch for Silent Hill 3 SLUS_206.22"
             exit 1
           fi
           if [ "$sha4" != "b1de953b8a85c99a60442ab9c3e0a5e60c8823f9" ]; then
@@ -136,8 +148,8 @@ jobs:
 
             ### Included Playable Titles
             - **Silent Hill 2: Restless Dreams** (Original Xbox XDK 3925 — isolated `:sh2` process)
+            - **Silent Hill 3** (PS2 SLUS-20622 MIPS R5900 Static Recomp + Vulkan GS — isolated `:sh3` process!)
             - **Silent Hill 4: The Room** (Original Xbox XDK 5849 — isolated `:sh4` process)
-            - **Silent Hill 3** (Launcher slot ready — planned future update)
 
             ### Highlights
             - Custom animated 3-game Launcher with mirror floor reflections & floating gamepad-symbol backdrop

@@ -46,6 +46,15 @@
             android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen"
             android:preferMinimalPostProcessing="true" />
 
+        <!-- Isolated native process for Silent Hill 3 (libsh3recomp.so, PS2 SLUS-20622) -->
+        <activity
+            android:name=".Sh3GameActivity"
+            android:exported="false"
+            android:process=":sh3"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen"
+            android:preferMinimalPostProcessing="true" />
+
         <!-- Isolated native process for Silent Hill 4: The Room (libsh4recomp.so, XDK 5849) -->
         <activity
             android:name=".Sh4GameActivity"

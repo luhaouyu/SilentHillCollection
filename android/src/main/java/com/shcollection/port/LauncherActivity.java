@@ -76,8 +76,8 @@ public final class LauncherActivity extends Activity {
                     "SILENT HILL 2", "Restless Dreams", "2001  ·  XBOX NATIVE RECOMP  ·  OTS TPP",
                     "posters/poster_sh2.jpg", 0xFFDC2626, 0xFF214246, true, Sh2GameActivity.class),
             new GameEntry(ProjectStorage.GAME_SH3, "III",
-                    "SILENT HILL 3", "Otherworld", "2003  ·  PLANNED UPDATE (PS2 / PC)",
-                    "posters/poster_sh3.jpg", 0xFFB91C1C, 0xFF5A161E, false, null),
+                    "SILENT HILL 3", "Heather's Nightmare", "2003  ·  PS2 NATIVE RECOMP  ·  VULKAN GS",
+                    "posters/poster_sh3.jpg", 0xFFB91C1C, 0xFF5A161E, true, Sh3GameActivity.class),
             new GameEntry(ProjectStorage.GAME_SH4, "IV",
                     "SILENT HILL 4", "The Room", "2004  ·  XBOX NATIVE RECOMP  ·  OTS TPP",
                     "posters/poster_sh4.jpg", 0xFFDC2626, 0xFF542218, true, Sh4GameActivity.class),
@@ -844,6 +844,7 @@ public final class LauncherActivity extends Activity {
                 .append("• ").append(ProjectStorage.COLLECTION_ROOT_DIR).append("/\n")
                 .append("• ").append(ProjectStorage.LEGACY_SH2_DIR).append("/ (existing SH2 saves preserved)\n\n")
                 .append("Silent Hill 2:\n  ").append(ProjectStorage.describeIsoForGame(this, ProjectStorage.GAME_SH2)).append("\n\n")
+                .append("Silent Hill 3 (PS2):\n  ").append(ProjectStorage.describeIsoForGame(this, ProjectStorage.GAME_SH3)).append("\n\n")
                 .append("Silent Hill 4:\n  ").append(ProjectStorage.describeIsoForGame(this, ProjectStorage.GAME_SH4));
 
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)

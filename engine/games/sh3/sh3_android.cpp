@@ -246,10 +246,11 @@ void SetBootStage(int pct, const char* stage) {
     g_boot_stage = stage ? stage : "";
 }
 
-// SDL3 Audio Stream for SPU2 (48 kHz Stereo S16)
+// SDL3 Audio Stream for SPU2 (48 kHz Stereo S16) with smooth adaptive rate-matching (zero crackle!)
 std::mutex g_audio_mutex;
 SDL_AudioStream* g_audio_stream = nullptr;
 std::vector<int16_t> g_audio_scratch;
+float g_audio_rate_smooth = 1.0f;
 
 void InitSdlAudio() {
     SDL_AudioSpec spec{};
@@ -259,7 +260,7 @@ void InitSdlAudio() {
     g_audio_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
     if (g_audio_stream) {
         SDL_ResumeAudioStreamDevice(g_audio_stream);
-        LOGI("audio: SDL3 SPU2 playback started (48000 Hz stereo S16)");
+        LOGI("audio: SDL3 SPU2 playback started (48000 Hz stereo S16, adaptive sync)");
     } else {
         LOGW("audio: SDL_OpenAudioDeviceStream failed: %s", SDL_GetError());
     }
@@ -277,10 +278,20 @@ void PushSpu2Audio(const int16_t* samples, size_t frames) {
         vol = g_cfg.master_volume;
         muted = g_cfg.muted || g_cfg.overlay_open;
     }
-    // Cap queued audio latency (~140 ms) so audio never lags behind video
+
+    // Smooth adaptive frequency ratio: prevents SPU2 buffer underrun crackle when sim_fps < 60
     const int queued = SDL_GetAudioStreamQueued(g_audio_stream);
-    if (queued > 48000 * 4 / 7) {
+    constexpr int kTargetBytes = 48000 * 4 / 15;   // ~66 ms target buffer
+    constexpr int kMaxBytes = 48000 * 4 / 4;       // 250 ms hard cap
+    if (queued > kMaxBytes) {
         SDL_ClearAudioStream(g_audio_stream);
+    } else {
+        const float sim = g_sim_fps.load(std::memory_order_relaxed);
+        float base_ratio = (sim > 10.0f && sim < 58.0f) ? std::clamp(sim / 59.94f, 0.50f, 1.00f) : 1.0f;
+        const float err = float(queued - kTargetBytes) / float(kTargetBytes);
+        const float target_ratio = std::clamp(base_ratio + err * 0.08f, 0.50f, 1.06f);
+        g_audio_rate_smooth = g_audio_rate_smooth * 0.92f + target_ratio * 0.08f;
+        SDL_SetAudioStreamFrequencyRatio(g_audio_stream, g_audio_rate_smooth);
     }
 
     const size_t total = frames * 2;
@@ -633,10 +644,10 @@ int SDL_main(int, char**) {
     LOGI("Selected PS2 GS Renderer: %s", use_vk_native ? "Native Vulkan 1.1 GS (0% PCSX2, Beta)" : "PCSX2-GS Vulkan (Accurate)");
     setenv("PS2_GS_API", "vulkan", 1);
     setenv("PS2_GS_CACHE", gs_cache.c_str(), 1);
-    // Basic blending uses native Vulkan hardware blending: crisp transparent menu text + zero CopyRect stalls on Mali!
-    setenv("PS2_GS_BLEND", "1", 1);
-    // Lightweight BobBFF deinterlacing (matches SH3's BFF field parity without Mali's heavy 5-tap Adaptive shader).
-    setenv("PS2_GS_FIXES", "deinterlace=5", 1);
+    // Minimum blending + lightweight WeaveBFF deinterlace + no trilinear for low-end Mali-G57 speed!
+    setenv("PS2_GS_BLEND", "0", 1);
+    setenv("PS2_GS_FIXES", "deinterlace=3,trilinearFiltering=0,texturePreloading=1", 1);
+    setenv("PS2_GS_STATS", "1", 1);  // Print chip vs drawing-thread ms every 60 frames for profiling
     const std::string vu_dump_dir = proj_dir + "/vu_dump";
     std::filesystem::create_directories(vu_dump_dir, ec);
     setenv("PS2_SCALE", init_scale_pct >= 150 ? "2" : "1", 1);
@@ -840,7 +851,7 @@ int SDL_main(int, char**) {
 
         UpdateDualShock2Pad();
 
-        const ps2::Rendered r = ps2::render_pending(true, {}, {}, 8.0);
+        const ps2::Rendered r = ps2::render_pending(true, {}, {}, 16.0);
         if (r == ps2::Rendered::presented) {
             if (total_presented == 0) SetBootStage(100, "Ready");
             ++presented_in_window;

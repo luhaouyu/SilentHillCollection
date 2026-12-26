@@ -1505,7 +1505,7 @@ public:
                 }
             }
         }
-        if (frame_num == 15 || frame_num == 90 || frame_num == 300) {
+        if (frame_num == 15 || frame_num == 90 || frame_num == 300 || frame_num == 650 || frame_num == 1000) {
             std::fprintf(stderr, "[vk_native] f=%llu draws=%llu prims=%llu rts=%zu disp(fbp=0x%X fbw=%u psm=%u %ux%u) use_gpu=%d\n",
                          static_cast<unsigned long long>(frame_num), static_cast<unsigned long long>(total_draws),
                          static_cast<unsigned long long>(gif.total_primitives()), rt_pool.size(),
@@ -1593,7 +1593,9 @@ public:
         pi.pSwapchains = &swapchain;
         pi.pImageIndices = &img_idx;
         VkResult pres = vk.vkQueuePresentKHR(queue, &pi);
-        if (pres == VK_ERROR_OUT_OF_DATE_KHR || pres == VK_SUBOPTIMAL_KHR) {
+        // On Android portrait panels rotated to landscape, VK_SUBOPTIMAL_KHR is returned every frame;
+        // only rebuild the swapchain on true VK_ERROR_OUT_OF_DATE_KHR!
+        if (pres == VK_ERROR_OUT_OF_DATE_KHR) {
             swapchain_dirty = true;
         }
 

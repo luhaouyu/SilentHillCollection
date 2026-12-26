@@ -841,17 +841,36 @@ void RegisterDSoundDInputImports() {
     g_vt_di8 = MakeComVtable(kDi8Vt, std::size(kDi8Vt));
 
     static X86Func* const kDiDev8Vt[] = {
-        thunk_ComStubQI, thunk_ComStubAddRef, thunk_ComStubRelease,
-        thunk_DID_GetCapabilities, thunk_DID_EnumObjects, thunk_DID_GetProperty,
-        thunk_DID_SetProperty, thunk_DID_Acquire, thunk_DID_Unacquire,
-        thunk_DID_GetDeviceState, thunk_DID_GetDeviceData, thunk_DID_SetDataFormat,
-        thunk_ComStubOk2, thunk_ComStubOk3, thunk_ComStubOk4,
-        thunk_DID_GetDeviceInfo, thunk_ComStubOk3, thunk_ComStubOk3,
-        thunk_ComStubOk5, thunk_ComStubOk4, thunk_ComStubOk4,
-        thunk_ComStubOk2, thunk_ComStubOk3, thunk_ComStubOk3,
-        thunk_ComStubOk1, thunk_ComStubOk1, thunk_ComStubOk4,
-        thunk_ComStubOk4, thunk_ComStubOk3, thunk_ComStubOk4,
-        thunk_ComStubOk4, thunk_ComStubOk2, thunk_ComStubOk3,
+        thunk_ComStubQI, thunk_ComStubAddRef, thunk_ComStubRelease,        // 0..2  IUnknown
+        thunk_DID_GetCapabilities,                                         // 3  (2)
+        thunk_DID_EnumObjects,                                             // 4  (4)
+        thunk_DID_GetProperty,                                             // 5  (3)
+        thunk_DID_SetProperty,                                             // 6  (3)
+        thunk_DID_Acquire,                                                 // 7  (1)
+        thunk_DID_Unacquire,                                               // 8  (1)
+        thunk_DID_GetDeviceState,                                          // 9  (3)
+        thunk_DID_GetDeviceData,                                           // 10 (5)
+        thunk_DID_SetDataFormat,                                           // 11 (2)
+        thunk_ComStubOk2,                                                  // 12 SetEventNotification (2)
+        thunk_ComStubOk3,                                                  // 13 SetCooperativeLevel (3)
+        thunk_ComStubOk4,                                                  // 14 GetObjectInfo (4)
+        thunk_DID_GetDeviceInfo,                                           // 15 (2)
+        thunk_ComStubOk3,                                                  // 16 RunControlPanel (3)
+        thunk_ComStubOk4,                                                  // 17 Initialize (4)
+        thunk_ComStubOk5,                                                  // 18 CreateEffect (5)
+        thunk_ComStubOk4,                                                  // 19 EnumEffects (4)
+        thunk_ComStubOk3,                                                  // 20 GetEffectInfo (3)
+        thunk_ComStubOk2,                                                  // 21 GetForceFeedbackState (2)
+        thunk_ComStubOk2,                                                  // 22 SendForceFeedbackCommand (2)
+        thunk_ComStubOk3,                                                  // 23 EnumCreatedEffectObjects (3)
+        thunk_ComStubOk2,                                                  // 24 Escape (2)
+        thunk_ComStubOk1,                                                  // 25 Poll (1)
+        thunk_ComStubOk4,                                                  // 26 SendDeviceData (4)
+        thunk_ComStubOk4,                                                  // 27 EnumEffectsInFile (4)
+        thunk_ComStubOk5,                                                  // 28 WriteEffectToFile (5)
+        thunk_ComStubOk4,                                                  // 29 BuildActionMap (4)
+        thunk_ComStubOk4,                                                  // 30 SetActionMap (4)
+        thunk_ComStubOk2,                                                  // 31 GetImageInfo (2)
     };
     g_vt_didev8 = MakeComVtable(kDiDev8Vt, std::size(kDiDev8Vt));
 

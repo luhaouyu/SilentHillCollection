@@ -10,6 +10,8 @@ partitions = 32
 code_sections = [".text"]
 
 [functions]
+0x00665097 = "crt_threadstartex"
+0x00673B60 = "crt_seh_helper"
 
 [symbols]
 

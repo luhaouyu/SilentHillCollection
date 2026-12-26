@@ -114,9 +114,6 @@ inline ExtractResult extract_from_bytes(std::span<const std::uint8_t> data, std:
     detail::read_at(data, 48, shnum);
     detail::read_at(data, 50, shstrndx);
 
-    if (!shoff || !shnum || shentsize < 40 || shstrndx >= shnum) return out;
-    if (std::uint64_t{shoff} + std::uint64_t{shnum} * shentsize > data.size()) return out;
-
     std::vector<detail::LoadSegment> segs;
     if (phoff && phnum && phentsize >= 32) {
         for (std::uint32_t i = 0; i < phnum; ++i) {
@@ -131,97 +128,179 @@ inline ExtractResult extract_from_bytes(std::span<const std::uint8_t> data, std:
     }
     if (segs.empty()) return out;
 
-    const std::uint64_t shstr_hdr = std::uint64_t{shoff} + std::uint64_t{shstrndx} * shentsize;
-    std::uint32_t shstr_off = 0, shstr_size = 0;
-    if (!detail::read_at(data, shstr_hdr + 16, shstr_off) || !detail::read_at(data, shstr_hdr + 20, shstr_size)) return out;
-    if (std::uint64_t{shstr_off} + shstr_size > data.size()) return out;
-
-    struct SectionInfo {
-        std::uint32_t addr = 0;
-        std::uint32_t offset = 0;
-        std::uint32_t size = 0;
-    };
-    std::unordered_map<std::string, SectionInfo> sections;
-    sections.reserve(shnum);
-    for (std::uint32_t i = 0; i < shnum; ++i) {
-        const std::uint64_t sh = std::uint64_t{shoff} + std::uint64_t{i} * shentsize;
-        std::uint32_t sh_name = 0, sh_addr = 0, sh_offset = 0, sh_size = 0;
-        if (!detail::read_at(data, sh, sh_name) || !detail::read_at(data, sh + 12, sh_addr) ||
-            !detail::read_at(data, sh + 16, sh_offset) || !detail::read_at(data, sh + 20, sh_size))
-            continue;
-        std::string name = detail::read_cstr(data, shstr_off, shstr_size, sh_name);
-        if (!name.empty()) sections.emplace(std::move(name), SectionInfo{sh_addr, sh_offset, sh_size});
-    }
-
-    const auto it_tab = sections.find(".DVP.ovlytab");
-    const auto it_str = sections.find(".DVP.ovlystrtab");
-    if (it_tab == sections.end() || it_str == sections.end()) return out;
-
-    const SectionInfo tab = it_tab->second;
-    const SectionInfo str = it_str->second;
-    if (std::uint64_t{tab.offset} + tab.size > data.size() || std::uint64_t{str.offset} + str.size > data.size()) return out;
-
     std::vector<std::vector<detail::Chunk>> groups;
-    for (std::uint64_t row = 0; row + 12u <= tab.size; row += 12u) {
-        std::uint32_t name_field = 0, ee_addr = 0, vu_addr = 0;
-        detail::read_at(data, tab.offset + row, name_field);
-        detail::read_at(data, tab.offset + row + 4u, ee_addr);
-        detail::read_at(data, tab.offset + row + 8u, vu_addr);
+    if (shoff && shnum && shentsize >= 40 && shstrndx < shnum &&
+        std::uint64_t{shoff} + std::uint64_t{shnum} * shentsize <= data.size()) {
+        const std::uint64_t shstr_hdr = std::uint64_t{shoff} + std::uint64_t{shstrndx} * shentsize;
+        std::uint32_t shstr_off = 0, shstr_size = 0;
+        if (detail::read_at(data, shstr_hdr + 16, shstr_off) && detail::read_at(data, shstr_hdr + 20, shstr_size) &&
+            std::uint64_t{shstr_off} + shstr_size <= data.size()) {
+            struct SectionInfo {
+                std::uint32_t addr = 0;
+                std::uint32_t offset = 0;
+                std::uint32_t size = 0;
+            };
+            std::unordered_map<std::string, SectionInfo> sections;
+            sections.reserve(shnum);
+            for (std::uint32_t i = 0; i < shnum; ++i) {
+                const std::uint64_t sh = std::uint64_t{shoff} + std::uint64_t{i} * shentsize;
+                std::uint32_t sh_name = 0, sh_addr = 0, sh_offset = 0, sh_size = 0;
+                if (!detail::read_at(data, sh, sh_name) || !detail::read_at(data, sh + 12, sh_addr) ||
+                    !detail::read_at(data, sh + 16, sh_offset) || !detail::read_at(data, sh + 20, sh_size))
+                    continue;
+                std::string name = detail::read_cstr(data, shstr_off, shstr_size, sh_name);
+                if (!name.empty()) sections.emplace(std::move(name), SectionInfo{sh_addr, sh_offset, sh_size});
+            }
 
-        // Older Sony DVP linkers give .DVP.ovlystrtab a non-zero sh_addr and store
-        // (sh_addr + offset) in the row; newer ones store a 0-based offset with sh_addr == 0.
-        std::uint32_t name_off = 0;
-        if (str.addr != 0u && name_field >= str.addr && name_field - str.addr < str.size)
-            name_off = name_field - str.addr;
-        else if (name_field < str.size)
-            name_off = name_field;
-        else
-            continue;
+            const auto it_tab = sections.find(".DVP.ovlytab");
+            const auto it_str = sections.find(".DVP.ovlystrtab");
+            if (it_tab != sections.end() && it_str != sections.end()) {
+                const SectionInfo tab = it_tab->second;
+                const SectionInfo str = it_str->second;
+                if (std::uint64_t{tab.offset} + tab.size <= data.size() && std::uint64_t{str.offset} + str.size <= data.size()) {
+                    for (std::uint64_t row = 0; row + 12u <= tab.size; row += 12u) {
+                        std::uint32_t name_field = 0, ee_addr = 0, vu_addr = 0;
+                        detail::read_at(data, tab.offset + row, name_field);
+                        detail::read_at(data, tab.offset + row + 4u, ee_addr);
+                        detail::read_at(data, tab.offset + row + 8u, vu_addr);
 
-        const std::string sec_name = detail::read_cstr(data, str.offset, str.size, name_off);
-        const auto it_sec = sections.find(sec_name);
-        if (it_sec == sections.end()) continue;
+                        // Older Sony DVP linkers give .DVP.ovlystrtab a non-zero sh_addr and store
+                        // (sh_addr + offset) in the row; newer ones store a 0-based offset with sh_addr == 0.
+                        std::uint32_t name_off = 0;
+                        if (str.addr != 0u && name_field >= str.addr && name_field - str.addr < str.size)
+                            name_off = name_field - str.addr;
+                        else if (name_field < str.size)
+                            name_off = name_field;
+                        else
+                            continue;
 
-        const std::uint32_t sec_size = it_sec->second.size;
-        if (sec_size == 0u || (sec_size & 7u) != 0u || (vu_addr & 7u) != 0u || vu_addr >= 16384u || sec_size > 16384u - vu_addr || ee_addr < 4u)
-            continue;
+                        const std::string sec_name = detail::read_cstr(data, str.offset, str.size, name_off);
+                        const auto it_sec = sections.find(sec_name);
+                        if (it_sec == sections.end()) continue;
 
-        std::uint32_t mpg = 0;
-        if (!detail::read_vaddr_u32(data, segs, ee_addr - 4u, mpg)) continue;
-        const std::uint32_t cmd = (mpg >> 24) & 0x7Fu;
-        const std::uint32_t num = (mpg >> 16) & 0xFFu;
-        const std::uint32_t imm = mpg & 0xFFFFu;
-        const std::uint32_t mpg_bytes = (num ? num : 256u) * 8u;
-        if (cmd != 0x4Au || mpg_bytes != sec_size || imm * 8u != vu_addr) continue;
+                        const std::uint32_t sec_size = it_sec->second.size;
+                        if (sec_size == 0u || (sec_size & 7u) != 0u || (vu_addr & 7u) != 0u || vu_addr >= 16384u || sec_size > 16384u - vu_addr || ee_addr < 4u)
+                            continue;
 
-        detail::Chunk chunk{ee_addr, vu_addr, std::vector<std::uint8_t>(sec_size)};
-        if (!detail::read_vaddr(data, segs, ee_addr, sec_size, chunk.bytes.data())) continue;
-        ++out.rows_matched;
+                        std::uint32_t mpg = 0;
+                        if (!detail::read_vaddr_u32(data, segs, ee_addr - 4u, mpg)) continue;
+                        const std::uint32_t cmd = (mpg >> 24) & 0x7Fu;
+                        const std::uint32_t num = (mpg >> 16) & 0xFFu;
+                        const std::uint32_t imm = mpg & 0xFFFFu;
+                        const std::uint32_t mpg_bytes = (num ? num : 256u) * 8u;
+                        if (cmd != 0x4Au || mpg_bytes != sec_size || imm * 8u != vu_addr) continue;
 
-        bool merged = false;
-        if (!groups.empty()) {
-            const detail::Chunk &prev = groups.back().back();
-            const std::uint64_t prev_ee_end = std::uint64_t{prev.ee_addr} + prev.bytes.size();
-            const std::uint64_t prev_vu_end = std::uint64_t{prev.vu_addr} + prev.bytes.size();
-            if (vu_addr == prev_vu_end && ee_addr >= prev_ee_end + 4u && ee_addr - prev_ee_end <= 16u && ((ee_addr - prev_ee_end) & 3u) == 0u) {
-                bool only_nops = true;
-                for (std::uint32_t p = static_cast<std::uint32_t>(prev_ee_end); p < ee_addr - 4u; p += 4u) {
-                    std::uint32_t w = 0;
-                    if (!detail::read_vaddr_u32(data, segs, p, w) || w != 0u) {
-                        only_nops = false;
-                        break;
+                        detail::Chunk chunk{ee_addr, vu_addr, std::vector<std::uint8_t>(sec_size)};
+                        if (!detail::read_vaddr(data, segs, ee_addr, sec_size, chunk.bytes.data())) continue;
+                        ++out.rows_matched;
+
+                        bool merged = false;
+                        if (!groups.empty()) {
+                            const detail::Chunk &prev = groups.back().back();
+                            const std::uint64_t prev_ee_end = std::uint64_t{prev.ee_addr} + prev.bytes.size();
+                            const std::uint64_t prev_vu_end = std::uint64_t{prev.vu_addr} + prev.bytes.size();
+                            if (vu_addr == prev_vu_end && ee_addr >= prev_ee_end + 4u && ee_addr - prev_ee_end <= 16u && ((ee_addr - prev_ee_end) & 3u) == 0u) {
+                                bool only_nops = true;
+                                for (std::uint32_t p = static_cast<std::uint32_t>(prev_ee_end); p < ee_addr - 4u; p += 4u) {
+                                    std::uint32_t w = 0;
+                                    if (!detail::read_vaddr_u32(data, segs, p, w) || w != 0u) {
+                                        only_nops = false;
+                                        break;
+                                    }
+                                }
+                                if (only_nops) {
+                                    groups.back().push_back(std::move(chunk));
+                                    merged = true;
+                                }
+                            }
+                        }
+                        if (!merged) {
+                            std::vector<detail::Chunk> g;
+                            g.push_back(std::move(chunk));
+                            groups.push_back(std::move(g));
+                        }
                     }
-                }
-                if (only_nops) {
-                    groups.back().push_back(std::move(chunk));
-                    merged = true;
                 }
             }
         }
-        if (!merged) {
-            std::vector<detail::Chunk> g;
-            g.push_back(std::move(chunk));
-            groups.push_back(std::move(g));
+    }
+
+    // Fallback for stripped retail PS2 ELFs without .DVP.ovlytab (e.g. Silent Hill 3 SLUS_206.22):
+    // scan PT_LOAD segments for DMA-padded VIF MPG chains (two VIF NOP words followed by opcode 0x4A)
+    // whose decoded instructions contain both a VU1 [E]-bit and a VU1 upper NOP (0x000002FF).
+    if (groups.empty()) {
+        for (const detail::LoadSegment &seg : segs) {
+            std::uint32_t pos = 8u;
+            while (pos + 4u <= seg.filesz) {
+                std::uint32_t w = 0, w_m1 = 0, w_m2 = 0;
+                detail::read_at(data, std::uint64_t{seg.offset} + pos, w);
+                if (((w >> 24) & 0x7Fu) == 0x4Au) {
+                    detail::read_at(data, std::uint64_t{seg.offset} + pos - 4u, w_m1);
+                    detail::read_at(data, std::uint64_t{seg.offset} + pos - 8u, w_m2);
+                    const std::uint32_t num = (w >> 16) & 0xFFu;
+                    const std::uint32_t imm = w & 0xFFFFu;
+                    const std::uint32_t qlen = num ? num : 256u;
+                    if (w_m1 == 0u && w_m2 == 0u && imm + qlen <= 2048u &&
+                        std::uint64_t{pos} + 4u + std::uint64_t{qlen} * 8u <= seg.filesz) {
+                        std::uint32_t cur = pos;
+                        std::vector<detail::Chunk> grp;
+                        while (cur + 4u <= seg.filesz) {
+                            std::uint32_t mw = 0;
+                            detail::read_at(data, std::uint64_t{seg.offset} + cur, mw);
+                            if (((mw >> 24) & 0x7Fu) != 0x4Au) {
+                                std::uint32_t probe = cur;
+                                int skipped = 0;
+                                while (probe + 4u <= seg.filesz && skipped < 4) {
+                                    std::uint32_t z = 0;
+                                    detail::read_at(data, std::uint64_t{seg.offset} + probe, z);
+                                    if (z != 0u) break;
+                                    probe += 4u;
+                                    ++skipped;
+                                }
+                                if (probe + 4u <= seg.filesz) {
+                                    detail::read_at(data, std::uint64_t{seg.offset} + probe, mw);
+                                    if (((mw >> 24) & 0x7Fu) == 0x4Au) {
+                                        cur = probe;
+                                    } else {
+                                        break;
+                                    }
+                                } else {
+                                    break;
+                                }
+                            }
+                            const std::uint32_t mn = (mw >> 16) & 0xFFu;
+                            const std::uint32_t mi = mw & 0xFFFFu;
+                            const std::uint32_t mq = mn ? mn : 256u;
+                            const std::uint32_t mbytes = mq * 8u;
+                            if (mi + mq > 2048u || std::uint64_t{cur} + 4u + mbytes > seg.filesz) break;
+                            if (!grp.empty() && mi * 8u != grp.back().vu_addr + grp.back().bytes.size()) break;
+                            detail::Chunk ch{seg.vaddr + cur + 4u, mi * 8u, std::vector<std::uint8_t>(mbytes)};
+                            std::memcpy(ch.bytes.data(), data.data() + seg.offset + cur + 4u, mbytes);
+                            grp.push_back(std::move(ch));
+                            cur += 4u + mbytes;
+                        }
+                        if (!grp.empty()) {
+                            bool has_e = false;
+                            std::size_t vu_nops = 0;
+                            for (const detail::Chunk &c : grp) {
+                                for (std::size_t k = 0; k + 8u <= c.bytes.size(); k += 8u) {
+                                    std::uint32_t hi = 0;
+                                    std::memcpy(&hi, c.bytes.data() + k + 4u, 4);
+                                    if (hi & 0x40000000u) has_e = true;
+                                    if ((hi & 0x3FFFFFFFu) == 0x000002FFu) ++vu_nops;
+                                }
+                            }
+                            if (has_e && vu_nops >= 1u) {
+                                out.rows_matched += grp.size();
+                                groups.push_back(std::move(grp));
+                                pos = (cur + 3u) & ~3u;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                pos += 4u;
+            }
         }
     }
 
@@ -237,7 +316,7 @@ inline ExtractResult extract_from_bytes(std::span<const std::uint8_t> data, std:
         // Justified entry points inside [v0, v1):
         //   1. The start of the overlay image (v0).
         //   2. The instruction after an [E]-bit pair and its delay slot (end of a microprogram / MSCNT boundary).
-        //   3. The instruction after an unconditional B or JR and its delay slot (jump tables and routine starts
+        //   3. The instruction after an unconditional B/BAL/JR/JALR and its delay slot (jump tables and routine starts
         //      that cannot be reached by fall-through).
         // vurecomp_gen::generate_files then adds BAL/JALR return sites and IADDIU-vi00 targets from each root.
         std::set<std::uint32_t> entries;
@@ -251,7 +330,7 @@ inline ExtractResult extract_from_bytes(std::span<const std::uint8_t> data, std:
                 entries.insert(pc + 16u);
             } else if (!(hi & 0x80000000u)) {
                 const std::uint32_t op = lo >> 25;
-                if (op == 0x20u || op == 0x24u) entries.insert(pc + 16u);
+                if (op == 0x20u || op == 0x21u || op == 0x24u || op == 0x25u) entries.insert(pc + 16u);
             }
         }
 

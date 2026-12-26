@@ -1872,6 +1872,11 @@ WIN32_STDCALL(D3D_GetDeviceCaps, 4) {
     return D3D_OK;
 }
 
+WIN32_STDCALL(D3D_GetAdapterMonitor, 2) {
+    (void)a;
+    return 0x00010001u;  // dummy HMONITOR
+}
+
 WIN32_STDCALL(D3D_CreateDevice, 7) {
     std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
     uint32_t pp = a[5], out_dev = a[6];
@@ -1919,9 +1924,10 @@ void RegisterD3D8Imports() {
         thunk_D3D_CheckDeviceType,            // 9
         thunk_D3D_CheckDeviceFormat,          // 10
         thunk_D3D_CheckDeviceMultiSampleType, // 11
-        thunk_D3D_CheckDepthStencilMatch,     // 12
-        thunk_D3D_GetDeviceCaps,              // 13
-        thunk_D3D_CreateDevice,               // 14
+        thunk_D3D_CheckDepthStencilMatch,     // 12 (0x30)
+        thunk_D3D_GetDeviceCaps,              // 13 (0x34)
+        thunk_D3D_GetAdapterMonitor,          // 14 (0x38)
+        thunk_D3D_CreateDevice,               // 15 (0x3C)
     };
     g_vt_d3d8 = MakeComVtable(kD3d8Vt, std::size(kD3d8Vt));
 

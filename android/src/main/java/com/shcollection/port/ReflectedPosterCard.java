@@ -199,34 +199,13 @@ public final class ReflectedPosterCard extends View {
                 Shader.TileMode.CLAMP));
         canvas.drawRect(cardRect.left, cardRect.top, cardRect.right, cardRect.top + cardH * 0.45f, sheenPaint);
 
-        // Bottom dark legibility scrim + roman numeral footer
+        // Subtle bottom vignette for clean edge depth (no badges or text overlays)
         sheenPaint.setShader(new LinearGradient(
-                0, cardRect.bottom - cardH * 0.30f, 0, cardRect.bottom,
-                new int[] {0x00000000, 0xCC06070B},
+                0, cardRect.bottom - cardH * 0.22f, 0, cardRect.bottom,
+                new int[] {0x00000000, 0x8806070B},
                 new float[] {0.0f, 1.0f},
                 Shader.TileMode.CLAMP));
-        canvas.drawRect(cardRect.left, cardRect.bottom - cardH * 0.30f, cardRect.right, cardRect.bottom, sheenPaint);
-
-        if (numeral != null && !numeral.isEmpty()) {
-            canvas.drawText(numeral, cardRect.left + 11f * density, cardRect.bottom - 10f * density, numeralPaint);
-        }
-
-        // Top-right minimalist status pill
-        float tw = badgeTextPaint.measureText(badgeText);
-        float pillW = tw + 20f * density;
-        float pillH = 18f * density;
-        badgeRect.set(cardRect.right - pillW - 8f * density, cardRect.top + 8f * density,
-                cardRect.right - 8f * density, cardRect.top + 8f * density + pillH);
-        badgeBgPaint.setColor(0xC8090B10);
-        canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgeBgPaint);
-
-        int dotColor = (status == STATUS_READY) ? 0xFF22C55E
-                : (status == STATUS_COMING_SOON) ? 0xFFEF4444 : 0xFFF59E0B;
-        badgeDotPaint.setColor(dotColor);
-        canvas.drawCircle(badgeRect.left + 7.5f * density, badgeRect.centerY(), 2.8f * density, badgeDotPaint);
-
-        float textBaseY = badgeRect.centerY() - (badgeTextPaint.descent() + badgeTextPaint.ascent()) * 0.5f;
-        canvas.drawText(badgeText, badgeRect.left + 13.5f * density, textBaseY, badgeTextPaint);
+        canvas.drawRect(cardRect.left, cardRect.bottom - cardH * 0.22f, cardRect.right, cardRect.bottom, sheenPaint);
 
         canvas.restore();
 

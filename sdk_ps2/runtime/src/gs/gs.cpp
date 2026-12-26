@@ -638,10 +638,22 @@ void write_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uin
 std::atomic<const Backend *> g_backend{nullptr};
 bool g_backend_open = false;
 static const Backend *g_offered = nullptr;
+static const Backend *g_backends[8] = {};
+static int g_backend_count = 0;
 static std::uint32_t g_backend_scale = 1;
 static std::uint32_t g_scale_beyond = 0;  // the resolution asked for when it is more than the painter takes: the other renderer gets it again
 
-void offer(const Backend &backend) { g_offered = &backend; }
+void offer(const Backend &backend) {
+    for (int i = 0; i < g_backend_count; ++i) {
+        if (g_backends[i] == &backend || (g_backends[i] && backend.name && std::strcmp(g_backends[i]->name, backend.name) == 0)) {
+            g_backends[i] = &backend;
+            if (!g_offered) g_offered = &backend;
+            return;
+        }
+    }
+    if (g_backend_count < 8) g_backends[g_backend_count++] = &backend;
+    if (!g_offered) g_offered = &backend;
+}
 const char *offered_backend() { return g_offered ? g_offered->name : nullptr; }
 
 // The graphics API the other renderer is told when it was chosen at the start because the classic one has no real graphics chip here (init):
@@ -806,8 +818,15 @@ void init() {
     if (g_options.run_ahead) return;
     const std::string chosen = os::env("PS2_GS");
     if (const int scale = std::atoi(os::env("PS2_SCALE").c_str()); scale > 4) g_scale_beyond = static_cast<std::uint32_t>(scale);
+    for (int i = 0; i < g_backend_count; ++i) {
+        if (g_backends[i] && g_backends[i]->name && chosen == g_backends[i]->name) {
+            g_offered = g_backends[i];
+            g_backend.store(g_offered);  // opened on the drawing thread, with the window if there is one (attach_window) or at its first use
+            return;
+        }
+    }
     if (g_offered && chosen == g_offered->name) {
-        g_backend.store(g_offered);  // opened on the drawing thread, with the window if there is one (attach_window) or at its first use
+        g_backend.store(g_offered);
         return;
     }
     if (chosen == "pcsx2") std::fprintf(stderr, "[gs] PS2_GS=pcsx2: this program was built without that renderer, the painter draws\n");

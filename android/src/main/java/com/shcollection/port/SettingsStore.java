@@ -27,6 +27,7 @@ public final class SettingsStore {
     public int anisotropy = 2;          // 0, 2, 4, 8, 16
     public int postFilter = 0;          // 0=Off, 1=Sharpen, 2=Vivid, 3=CRT
     public boolean fxaa = false;
+    public int gsRenderer = 0;          // SH3 PS2 GS: 0=PCSX2-GS Vulkan (Accurate), 1=Native Vulkan GS (Beta)
     public int cameraMode = 1;          // 0=Classic (Fixed), 1=Free TPP (Over-the-Shoulder)
     public int cameraFov = 0;           // 0=Default (~53 deg vFOV), or 45..95 degrees
 
@@ -114,6 +115,7 @@ public final class SettingsStore {
         s.anisotropy = p.getInt("anisotropy", 2);
         s.postFilter = p.getInt("postFilter", 0);
         s.fxaa = p.getBoolean("fxaa", false);
+        s.gsRenderer = Math.max(0, Math.min(1, p.getInt("gsRenderer", 0)));
         s.cameraMode = Math.max(0, Math.min(1, p.getInt("cameraMode", 1)));
         int savedFov = p.getInt("cameraFov", 0);
         s.cameraFov = (savedFov <= 0) ? 0 : Math.max(40, Math.min(100, savedFov));
@@ -161,6 +163,7 @@ public final class SettingsStore {
                 .putInt("anisotropy", anisotropy)
                 .putInt("postFilter", postFilter)
                 .putBoolean("fxaa", fxaa)
+                .putInt("gsRenderer", gsRenderer)
                 .putInt("cameraMode", cameraMode)
                 .putInt("cameraFov", cameraFov)
                 .putBoolean("touchControls", touchControls)
@@ -190,6 +193,11 @@ public final class SettingsStore {
     }
 
     public void pushToNative() {
+        try {
+            NativeEngine.nativeSetPs2Renderer(gsRenderer);
+        } catch (UnsatisfiedLinkError ignored) {
+            // Only exported by libsh3recomp.so (PS2)
+        }
         try {
             NativeEngine.nativeApplyConfig(
                     renderScale, aspectMode, fpsLimit, vsync, frameSkip,

@@ -1329,8 +1329,14 @@ Entry *g_entry = &g_vu1_entry;
 ProgramFn lookup(std::uint32_t address);
 
 std::atomic<std::uint64_t> g_interpreted_calls{0};
+std::atomic<std::uint64_t> g_wait_calls{0};
+std::atomic<std::uint64_t> g_handback_calls{0};
+std::atomic<std::uint32_t> g_last_miss_pc{0};
 
 std::uint64_t interpreted_calls() { return g_interpreted_calls.load(std::memory_order_relaxed); }
+std::uint64_t wait_fallback_calls() { return g_wait_calls.load(std::memory_order_relaxed); }
+std::uint64_t handback_calls() { return g_handback_calls.load(std::memory_order_relaxed); }
+std::uint32_t last_miss_pc() { return g_last_miss_pc.load(std::memory_order_relaxed); }
 
 void check_jit(ProgramFn compiled, ProgramFn jit) {
     static std::uint64_t calls = 0, escapes = 0, mismatches = 0;
@@ -1890,9 +1896,13 @@ void run_chain(std::uint32_t pc) {
         if (((g_vu1_entry.pending != nullptr) | ((g_vu1_entry.q_wait | g_vu1_entry.p_wait) != 0)) && packet_waits(pc & 16383u, g_vu1_entry)) {
             g_trace_vu1_pc = pc;
             g_interpreted_calls.fetch_add(1, std::memory_order_relaxed);
+            g_wait_calls.fetch_add(1, std::memory_order_relaxed);
             ++g_wait_fallbacks;
             run_fast(1, pc);
-            break;
+            if (g_chained < 0) break;
+            pc = static_cast<std::uint32_t>(g_chained);
+            g_chained = -1;
+            continue;
         }
     }
     g_chaining = false;
@@ -2107,7 +2117,10 @@ void run_entry(int unit, std::uint32_t pc) {
             return;
         }
     }
-    if (unit == 1) g_interpreted_calls.fetch_add(1, std::memory_order_relaxed);
+    if (unit == 1) {
+        g_interpreted_calls.fetch_add(1, std::memory_order_relaxed);
+        g_last_miss_pc.store(pc & 16383u, std::memory_order_relaxed);
+    }
     if (unit == 1 && !interpret_only && live::active() && !snapshot::speculating()) live::note_call(g_entries[(pc & 16383u) >> 3].key);
     if (count && unit == 1) {
         ++misses[pc];
@@ -2258,17 +2271,25 @@ void run_fast(int n, std::uint32_t address, const vuops::FlagPipe *initial_pipe,
                     const std::uint32_t ready = pipe.t + w[2 + i * 2];
                     if (reg < kPipeVi) vf_ready[reg / 4][reg % 4] = ready;
                     else vi_ready[reg - kPipeVi] = ready;
+                    ready_max = std::max(ready_max, ready);
                 }
             }
-            if (g_vu1_entry.q_wait) pipe.q_ready = pipe.t + g_vu1_entry.q_wait;
-            if (g_vu1_entry.p_wait) pipe.p_ready = pipe.t + g_vu1_entry.p_wait;
+            if (g_vu1_entry.q_wait) {
+                pipe.q_ready = pipe.t + g_vu1_entry.q_wait;
+                ready_max = std::max(ready_max, pipe.q_ready);
+            }
+            if (g_vu1_entry.p_wait) {
+                pipe.p_ready = pipe.t + g_vu1_entry.p_wait;
+                ready_max = std::max(ready_max, pipe.p_ready);
+            }
         }
     }
     u.pipe = &pipe;
     // a read of Q in the bridge is decided as if the interpreter had run the caller too: its divide may be the one in flight
     u.start = initial_pipe ? g_vu1_entry.pc : address & u.code_mask;
-    u.dynamic_q = n == 1 && !initial_pipe && (g_vu1_entry.pending != nullptr || g_vu1_entry.q_wait != 0 || g_vu1_entry.p_wait != 0);
-    hand_back = hand_back && initial_pipe;
+    const bool wait_bridge = n == 1 && !initial_pipe && (g_vu1_entry.pending != nullptr || g_vu1_entry.q_wait != 0 || g_vu1_entry.p_wait != 0);
+    u.dynamic_q = wait_bridge;
+    hand_back = hand_back && (initial_pipe != nullptr || (wait_bridge && g_chaining));
     std::uint32_t pc = address & u.code_mask, npc = (pc + 8u) & u.code_mask;
     bool ending = false;
     UpperOut out;
@@ -2299,8 +2320,17 @@ void run_fast(int n, std::uint32_t address, const vuops::FlagPipe *initial_pipe,
             && pipe.mac_ts[(pipe.mh - 1u) & 7u] + 4u <= pipe.t + 1u && pipe.status_v[(pipe.mh - 1u) & 7u] == r.status
             && pipe.clip_ts[(pipe.ch - 1u) & 7u] + 4u <= pipe.t + 1u
             && !view.old_value_at(u.code + pc)) {
-            hand_back = false;
-            if (lookup(pc)) {
+            ProgramFn target_fn = nullptr;
+            if (initial_pipe) {
+                hand_back = false;
+                target_fn = lookup(pc);
+            } else {
+                const EntryCache &ec = g_entries[(pc & 16383u) >> 3];
+                if (ec.generation == g_generation[1] && ec.function) target_fn = ec.function;
+            }
+            if (target_fn) {
+                hand_back = false;
+                g_handback_calls.fetch_add(1, std::memory_order_relaxed);
                 pipe.flush_q(r);
                 if (n == 1) {
                     g_vu1_entry.cycle = pipe.t;

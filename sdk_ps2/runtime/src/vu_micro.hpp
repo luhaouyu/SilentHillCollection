@@ -23,6 +23,9 @@ void vu0_vi_written(unsigned reg);
 void cancel_vu0_poll();
 Vu0Regs &regs(int unit);
 std::uint64_t interpreted_calls();
+std::uint64_t wait_fallback_calls();
+std::uint64_t handback_calls();
+std::uint32_t last_miss_pc();
 // XGKICK packets that did not end within VU1's data memory (see gif::end_runaway_kick), and the end-of-run line of which program sent them.
 std::uint64_t runaway_kicks();
 void runaway_summary();

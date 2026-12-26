@@ -1492,6 +1492,9 @@ std::atomic<double> g_vu_idle_ms{0.0};
 
 double vu_thread_idle_ms() { return g_vu_idle_ms.load(); }
 std::uint64_t vu1_interpreted_calls() { return vu::interpreted_calls(); }
+std::uint64_t vu1_wait_fallback_calls() { return vu::wait_fallback_calls(); }
+std::uint64_t vu1_handback_calls() { return vu::handback_calls(); }
+std::uint32_t vu1_last_miss_pc() { return vu::last_miss_pc(); }
 
 void run_vu_thread() {
     gs::queue::role() = gs::queue::Role::Vu;

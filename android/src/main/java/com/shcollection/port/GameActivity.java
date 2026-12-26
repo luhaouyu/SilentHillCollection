@@ -123,6 +123,7 @@ public abstract class GameActivity extends SDLActivity {
         String projectDir = ProjectStorage.projectDir(this).getAbsolutePath();
         String internalDir = getFilesDir().getAbsolutePath();
         try {
+            settings.pushToNative();
             NativeEngine.nativeInitBridge(projectDir, internalDir, autoIsoPath);
             settings.pushToNative();
         } catch (UnsatisfiedLinkError ignored) {
@@ -196,6 +197,7 @@ public abstract class GameActivity extends SDLActivity {
         File autoIso = ProjectStorage.findIsoForGame(this, getGameId());
         String isoPath = autoIso != null ? autoIso.getAbsolutePath() : "";
         try {
+            if (settings != null) settings.pushToNative();
             NativeEngine.nativeInitBridge(
                     ProjectStorage.projectDir(this).getAbsolutePath(),
                     getFilesDir().getAbsolutePath(),

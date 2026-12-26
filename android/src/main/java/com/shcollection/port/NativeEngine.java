@@ -55,6 +55,9 @@ public final class NativeEngine {
 
     public static native void nativeSetOverlayOpen(boolean open);
 
+    /** PS2 GS backend selector (SH3 only): 0 = PCSX2-GS Vulkan, 1 = Native Vulkan GS (Beta). */
+    public static native void nativeSetPs2Renderer(int mode);
+
     public static native void nativeAddCameraDelta(float dx, float dy);
 
     public static native void nativeApplyConfig(

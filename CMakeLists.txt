@@ -318,6 +318,19 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
         )
         target_link_libraries(ps2pcsx2gs PRIVATE glslang glslang-default-resource-limits SPIRV log dl)
 
+        # --- Reusable Native Vulkan 1.1 PS2 GS SDK (0% PCSX2, 0% glslang, precompiled SPIR-V) ---
+        add_library(ps2vknativegs STATIC
+            ${PS2_SDK}/runtime/src/gs/vk_native/vk_gs_vram.cpp
+            ${PS2_SDK}/runtime/src/gs/vk_native/vk_gs_gif.cpp
+            ${PS2_SDK}/runtime/src/gs/vk_native/vk_gs_backend.cpp
+        )
+        target_include_directories(ps2vknativegs PRIVATE
+            ${PS2_SDK}/runtime/include
+            ${PS2_SDK}/runtime/src
+        )
+        target_compile_options(ps2vknativegs PRIVATE -O3 -ffp-contract=fast)
+        target_link_libraries(ps2vknativegs PRIVATE ps2runtime dl)
+
         # --- Statically recompiled SH3 MIPS R5900 + VU1 code ---
         file(GLOB PS2_SH3_VU_UNITS "${REPO}/generated/sh3_vu/*.cpp")
         add_library(ps2game_sh3 STATIC ${PS2_SH3_UNITS} ${PS2_SH3_VU_UNITS})
@@ -328,7 +341,7 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
         # --- Final Android shared library libsh3recomp.so (:sh3 process) ---
         add_library(sh3recomp SHARED ${REPO}/engine/games/sh3/sh3_android.cpp)
         target_include_directories(sh3recomp PRIVATE ${PS2_SDK}/runtime/include ${PS2_SDK}/runtime/src)
-        target_compile_definitions(sh3recomp PRIVATE PS2_GS_PCSX2=1)
+        target_compile_definitions(sh3recomp PRIVATE PS2_GS_PCSX2=1 PS2_GS_VK_NATIVE=1)
         if(PS2_SH3_VU_UNITS)
             target_compile_definitions(sh3recomp PRIVATE PS2_HAS_SH3_VU=1)
         endif()
@@ -336,7 +349,7 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
         target_link_libraries(sh3recomp PRIVATE
             ps2game_sh3
             ps2runtime
-            -Wl,--whole-archive ps2pcsx2gs -Wl,--no-whole-archive
+            -Wl,--whole-archive ps2pcsx2gs ps2vknativegs -Wl,--no-whole-archive
             SDL3::SDL3
             glslang
             glslang-default-resource-limits

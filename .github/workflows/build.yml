@@ -120,7 +120,15 @@ jobs:
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "GRADLE_ARGS=-PversionCode=$code -PversionName=$name" >> "$GITHUB_ENV"
 
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: shc-ndk28-arm64
+          max-size: 2G
+
       - name: Recompile SH2 & SH4 XBEs & Build Release APK
+        env:
+          USE_CCACHE: "1"
         run: |
           chmod +x gradlew build.sh
           ./build.sh

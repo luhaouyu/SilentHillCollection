@@ -8,6 +8,10 @@
 
 #include <android/log.h>
 #include <jni.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -45,9 +49,11 @@ namespace {
 
 std::mutex g_log_mutex;
 FILE* g_log_fp = nullptr;
+int g_log_raw_fd = -1;
 std::string g_log_path;
 std::deque<std::string> g_log_ring;
-constexpr size_t kLogRingMax = 400;
+constexpr size_t kLogRingMax = 600;
+std::atomic<bool> g_stderr_piped{false};
 
 void Sh3Log(int prio, const char* fmt, ...) {
     char buf[1024];
@@ -63,7 +69,7 @@ void Sh3Log(int prio, const char* fmt, ...) {
     g_log_ring.emplace_back(buf);
     if (g_log_fp) {
         fprintf(g_log_fp, "%s\n", buf);
-        if (prio >= ANDROID_LOG_WARN) fflush(g_log_fp);
+        fflush(g_log_fp);
     }
 }
 
@@ -71,22 +77,83 @@ void Sh3Log(int prio, const char* fmt, ...) {
 #define LOGW(...) Sh3Log(ANDROID_LOG_WARN, __VA_ARGS__)
 #define LOGE(...) Sh3Log(ANDROID_LOG_ERROR, __VA_ARGS__)
 
+void CrashSignalHandler(int sig, siginfo_t* info, void*) {
+    if (g_log_raw_fd >= 0) {
+        char buf[192];
+        int n = snprintf(buf, sizeof(buf),
+                         "\n!!! FATAL SIGNAL %d (code=%d addr=%p) !!!\n",
+                         sig, info ? info->si_code : 0, info ? info->si_addr : nullptr);
+        if (n > 0) {
+            (void)write(g_log_raw_fd, buf, size_t(n));
+            fsync(g_log_raw_fd);
+        }
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+void InstallCrashHandlers() {
+    struct sigaction sa{};
+    sa.sa_sigaction = CrashSignalHandler;
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, nullptr);
+    sigaction(SIGABRT, &sa, nullptr);
+    sigaction(SIGBUS, &sa, nullptr);
+    sigaction(SIGILL, &sa, nullptr);
+}
+
+void StartStderrCapture() {
+    if (g_stderr_piped.exchange(true)) return;
+    int pfd[2];
+    if (pipe(pfd) != 0) return;
+    dup2(pfd[1], STDERR_FILENO);
+    close(pfd[1]);
+    std::thread([rfd = pfd[0]]() {
+        char buf[1024];
+        std::string line;
+        for (;;) {
+            ssize_t n = read(rfd, buf, sizeof(buf));
+            if (n <= 0) break;
+            for (ssize_t i = 0; i < n; ++i) {
+                if (buf[i] == '\n') {
+                    if (!line.empty()) {
+                        Sh3Log(ANDROID_LOG_INFO, "stderr: %s", line.c_str());
+                        line.clear();
+                    }
+                } else if (buf[i] != '\r') {
+                    line.push_back(buf[i]);
+                    if (line.size() >= 900) {
+                        Sh3Log(ANDROID_LOG_INFO, "stderr: %s", line.c_str());
+                        line.clear();
+                    }
+                }
+            }
+        }
+        close(rfd);
+    }).detach();
+}
+
 void InitLogFile(const std::string& project_dir) {
     std::lock_guard<std::mutex> lk(g_log_mutex);
     if (g_log_fp) {
         fclose(g_log_fp);
         g_log_fp = nullptr;
+        g_log_raw_fd = -1;
     }
     std::error_code ec;
     std::filesystem::create_directories(project_dir, ec);
     g_log_path = project_dir + "/silenthill3.log";
     g_log_fp = fopen(g_log_path.c_str(), "w");
     if (g_log_fp) {
+        g_log_raw_fd = fileno(g_log_fp);
         fprintf(g_log_fp, "=== Silent Hill 3 (PS2 SLUS-20622) Native Android ARM64 Vulkan Port ===\n");
         fprintf(g_log_fp, "Build: %s %s | ABI: arm64-v8a | Recomp: ps2-native-recomp + pcsx2-gs Vulkan\n",
                 __DATE__, __TIME__);
         fflush(g_log_fp);
     }
+    InstallCrashHandlers();
+    StartStderrCapture();
 }
 
 // ============================================================================
@@ -480,6 +547,7 @@ int SDL_main(int, char**) {
     setenv("PS2_GS", "pcsx2", 1);
     setenv("PS2_GS_API", "vulkan", 1);
     setenv("PS2_GS_CACHE", gs_cache.c_str(), 1);
+    setenv("PS2_GS_BLEND", "1", 1);  // Basic blending: fast & clean on Mali-G57 / Adreno mobile Vulkan
     setenv("PS2_SCALE", init_scale_pct >= 150 ? "2" : "1", 1);
     setenv("PS2_VU_LIVE", "0", 1);
     setenv("PS2_IOP_LIVE", "0", 1);
@@ -529,29 +597,43 @@ int SDL_main(int, char**) {
     target.width = uint32_t(std::max(1, win_w));
     target.height = uint32_t(std::max(1, win_h));
     ps2::init_graphics();
-    if (!ps2::attach_window(target)) {
-        LOGW("ps2::attach_window returned false (will retry on first render_pending)");
-    }
-    ps2::start_vu_thread();
-
-    std::uint32_t entry = 0;
-    if (!ps2::load_elf(disc_elf, entry)) {
-        LOGE("ps2::load_elf failed");
-        ps2::gs::close_backend();
+    const bool attached = ps2::attach_window(target);
+    LOGI("ps2::attach_window => %s (backend_on=%d)", attached ? "OK" : "FALSE", ps2::gs::backend_on() ? 1 : 0);
+    if (!attached) {
+        LOGE("Vulkan pcsx2-gs failed to open on ANativeWindow; aborting cleanly (check stderr lines above)");
         SDL_DestroyWindow(win);
         SDL_Quit();
         return 1;
     }
-    std::vector<std::uint8_t>().swap(disc_elf);
 
-    std::vector<std::string> boot_args{boot_prog};
-    ps2::boot(entry, boot_args);
-    LOGI("SH3 EE booted at entry 0x%08X — launching emulation thread!", entry);
+    // Match sdk_ps2/host/window.cpp threading contract:
+    // 1. on_vblank posts present to the render thread & paces NTSC 59.94 Hz
+    // 2. start_render_thread() activates async GS queue (drained by render_pending() on this SDL thread)
+    // 3. start_vu_thread() + detached run_vu_thread() runs VU1 on its own ARM64 core
+    // 4. load_elf() + boot() + run() execute on the dedicated 16 MiB stack EE thread
+    ps2::g_options.on_vblank = [] {
+        ps2::post_present();
+        using Clock = std::chrono::steady_clock;
+        static auto next_vblank = Clock::now();
+        constexpr auto kNtscField = std::chrono::microseconds(16683);
+        const auto now = Clock::now();
+        if (now + std::chrono::milliseconds(80) < next_vblank || now > next_vblank + std::chrono::milliseconds(80)) {
+            next_vblank = now;
+        }
+        next_vblank += kNtscField;
+        if (next_vblank > now) {
+            std::this_thread::sleep_until(next_vblank);
+        }
+    };
+
+    ps2::start_render_thread();
+    ps2::start_vu_thread();
+    std::thread(ps2::run_vu_thread).detach();
+    LOGI("Render queue & VU1 worker thread started — launching SH3 EE thread (16 MiB stack)");
 
     std::atomic<bool> quitting{false};
     std::atomic<bool> emu_done{false};
 
-    // Launch EE emulation on a dedicated thread with 16 MiB stack (deeply nested recompiled MIPS functions)
     pthread_t emu_tid{};
     pthread_attr_t emu_attr{};
     pthread_attr_init(&emu_attr);
@@ -559,15 +641,29 @@ int SDL_main(int, char**) {
 
     struct EmuCtx {
         std::atomic<bool>* done;
-    } emu_ctx{&emu_done};
+        std::string boot_prog;
+        std::vector<std::uint8_t> disc_elf;
+    } emu_ctx{&emu_done, boot_prog, std::move(disc_elf)};
 
     auto emu_entry = [](void* arg) -> void* {
         auto* ctx = static_cast<EmuCtx*>(arg);
+        std::uint32_t entry = 0;
+        if (!ps2::load_elf(ctx->disc_elf, entry)) {
+            LOGE("ps2::load_elf failed on EE thread");
+            ctx->done->store(true, std::memory_order_release);
+            ps2::wake_render_thread();
+            return nullptr;
+        }
+        std::vector<std::uint8_t>().swap(ctx->disc_elf);
+        std::vector<std::string> boot_args{ctx->boot_prog};
+        ps2::boot(entry, boot_args);
+        LOGI("SH3 EE booted at entry 0x%08X — entering ps2::run()", entry);
         int rc = ps2::run();
         ps2::flush_memory_card();
-        LOGI("SH3 emulation thread exited (rc=%d, frames=%llu)", rc,
-             static_cast<unsigned long long>(ps2::frames_run()));
+        LOGI("SH3 emulation thread exited (rc=%d, frames=%llu, reason=%s)", rc,
+             static_cast<unsigned long long>(ps2::frames_run()), ps2::halt_reason().c_str());
         ctx->done->store(true, std::memory_order_release);
+        ps2::wake_render_thread();
         return nullptr;
     };
 
@@ -644,6 +740,13 @@ int SDL_main(int, char**) {
             g_sim_fps.store(sim_fps, std::memory_order_relaxed);
             g_frame_ms.store(ren_fps > 0.1f ? (1000.0f / ren_fps) : 16.7f, std::memory_order_relaxed);
             g_frames_presented.store(float(total_presented), std::memory_order_relaxed);
+
+            static int stat_ticks = 0;
+            if ((++stat_ticks % 10) == 1) {
+                LOGI("perf: ren=%.1f fps | sim=%.1f fps | presented=%llu | ee_frames=%llu | gpu=%.1fms",
+                     ren_fps, sim_fps, static_cast<unsigned long long>(total_presented),
+                     static_cast<unsigned long long>(fnow), ps2::gpu_busy_ms());
+            }
         }
     }
 

@@ -74,6 +74,8 @@ static void log_line(LOGLEVEL level, ConsoleColors, std::string_view message)
 #ifdef __ANDROID__
 	const int prio = (level == LOGLEVEL_ERROR) ? ANDROID_LOG_ERROR : (level == LOGLEVEL_WARNING ? ANDROID_LOG_WARN : ANDROID_LOG_INFO);
 	__android_log_print(prio, "SH3-GS", "%.*s", static_cast<int>(message.size()), message.data());
+	std::fprintf(stderr, "[gs] %.*s\n", static_cast<int>(message.size()), message.data());
+	std::fflush(stderr);
 #else
 	(void)level;
 	std::fprintf(stderr, "[gs] %.*s\n", static_cast<int>(message.size()), message.data());
@@ -295,13 +297,15 @@ extern "C" bool ps2_pcsx2_gs_open(const char* renderer, std::uint8_t* registers)
 	const bool automatic = type == GSRendererType::Auto;
 	if (automatic)
 		type = GSUtil::GetPreferredRenderer();
-#if !defined(_WIN32) && !defined(__APPLE__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__ANDROID__)
 	if (type == GSRendererType::VK && !ps2_shaderc_library())
 	{
 		std::fprintf(stderr, "[gs] PCSX2's renderer needs the shaderc library, which is not on this system: install the package shaderc (Debian and Ubuntu: libshaderc1, "
 							 "Fedora: libshaderc)\n");
 		return false;
 	}
+#endif
+#if !defined(_WIN32) && !defined(__APPLE__)
 	// PS2_GS_FETCH=0: shaders read the picture they draw on behind barriers, not with the driver's framebuffer fetch. NVIDIA's and AMD's drivers do
 	// not offer that; Mesa's software driver does, and draws God of War wrong with it
 	if (const char* fetch = std::getenv("PS2_GS_FETCH"); fetch && !std::strcmp(fetch, "0"))

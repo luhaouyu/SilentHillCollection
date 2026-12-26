@@ -48,6 +48,7 @@ jobs:
         env:
           XBE_KEY: ${{ secrets.XBE_KEY }}
           SH3_ELF_KEY: ${{ secrets.SH3_ELF_KEY }}
+          SH3_IOP_KEY: ${{ secrets.SH3_IOP_KEY }}
         run: |
           if [ -z "$XBE_KEY" ]; then echo "::error::Missing XBE_KEY secret"; exit 1; fi
           if [ -z "$SH3_ELF_KEY" ]; then echo "::error::Missing SH3_ELF_KEY secret"; exit 1; fi
@@ -78,9 +79,12 @@ jobs:
             rm -f "$RUNNER_TEMP/sh3_overlays.tar.gz"
             echo "SH3 EE chapter overlays unpacked: $(ls assets/sh3/overlays/*.bin 2>/dev/null | wc -l) files"
           fi
-          if [ -f ci/sh3_iop_blocks.bin.enc ]; then
+          if [ -f ci/sh3_iop_blocks.bin.enc ] && [ -n "${SH3_IOP_KEY:-}" ]; then
+            printf '%s' "$SH3_IOP_KEY" | tr -d '\r\n' > "$RUNNER_TEMP/sh3_iop.key"
             openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
-              -in ci/sh3_iop_blocks.bin.enc -out assets/sh3/iop_blocks.bin -pass "file:$RUNNER_TEMP/sh3.key"
+              -in ci/sh3_iop_blocks.bin.enc -out "$RUNNER_TEMP/sh3_iop_blocks.bin.gz" -pass "file:$RUNNER_TEMP/sh3_iop.key"
+            gzip -d -c "$RUNNER_TEMP/sh3_iop_blocks.bin.gz" > assets/sh3/iop_blocks.bin
+            rm -f "$RUNNER_TEMP/sh3_iop_blocks.bin.gz" "$RUNNER_TEMP/sh3_iop.key"
             echo "SH3 IOP AOT blocks unpacked: $(wc -c < assets/sh3/iop_blocks.bin) bytes"
           fi
           rm -f "$RUNNER_TEMP/xbe.key" "$RUNNER_TEMP/sh3.key"

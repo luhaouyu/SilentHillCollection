@@ -109,6 +109,7 @@ struct VkApi {
     PFN_vkDestroyPipeline vkDestroyPipeline = nullptr;
     PFN_vkCmdPipelineBarrier vkCmdPipelineBarrier = nullptr;
     PFN_vkCmdCopyBufferToImage vkCmdCopyBufferToImage = nullptr;
+    PFN_vkCmdCopyImage vkCmdCopyImage = nullptr;
     PFN_vkCmdBeginRenderPass vkCmdBeginRenderPass = nullptr;
     PFN_vkCmdEndRenderPass vkCmdEndRenderPass = nullptr;
     PFN_vkCmdBindPipeline vkCmdBindPipeline = nullptr;
@@ -210,6 +211,7 @@ struct VkApi {
         L(vkDestroyPipeline);
         L(vkCmdPipelineBarrier);
         L(vkCmdCopyBufferToImage);
+        L(vkCmdCopyImage);
         L(vkCmdBeginRenderPass);
         L(vkCmdEndRenderPass);
         L(vkCmdBindPipeline);
@@ -382,6 +384,7 @@ public:
 
     GpuTexture white_tex{};
     GpuTexture scanout_tex{};
+    GpuTexture feedback_tex{};
 
     FrameSync frames[kFramesInFlight]{};
     int frame_idx = 0;
@@ -636,13 +639,60 @@ public:
         const std::uint32_t tw = 1u << std::min<std::uint32_t>(10u, static_cast<std::uint32_t>(key.tex0 >> 26) & 0xFu);
         const std::uint32_t th = 1u << std::min<std::uint32_t>(10u, static_cast<std::uint32_t>(key.tex0 >> 30) & 0xFu);
 
-        // Hardware Render-to-Texture shortcut: if sampling an existing GPU Render Target (not the one we're writing!)
+        // Hardware Render-to-Texture shortcut: if sampling an existing GPU Render Target
         if ((tbp & 31u) == 0u && (psm == PSMCT32 || psm == PSMCT24 || psm == PSMCT16 || psm == PSMCT16S)) {
             const std::uint32_t rt_fbp = tbp >> 5;
-            if (rt_fbp != key.fbp) {
-                auto rtit = rt_pool.find(rt_fbp);
-                if (rtit != rt_pool.end() && rtit->second.initialized && rtit->second.last_draw_frame + 4 >= frame_num) {
+            auto rtit = rt_pool.find(rt_fbp);
+            if (rtit != rt_pool.end() && rtit->second.initialized && rtit->second.last_draw_frame + 4 >= frame_num) {
+                if (rt_fbp != key.fbp) {
                     return rtit->second.color_view;
+                }
+                // Self-feedback post-processing (e.g. SH3 blur/bloom/fog reading the RT being drawn):
+                // Hardware GPU-to-GPU image copy instead of falling back to garbage CPU VRAM!
+                if (vk.vkCmdCopyImage) {
+                    FrameSync& f = frames[frame_idx];
+                    end_active_rt_pass(f.cmd);
+                    const std::uint32_t fw = rtit->second.phys_w;
+                    const std::uint32_t fh = rtit->second.phys_h;
+                    if (!feedback_tex.image || feedback_tex.w != fw || feedback_tex.h != fh) {
+                        if (feedback_tex.image) {
+                            vk.vkDeviceWaitIdle(device);
+                            destroy_texture(feedback_tex);
+                        }
+                        if (create_image_2d(fw, fh, VK_FORMAT_R8G8B8A8_UNORM,
+                                            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                                            VK_IMAGE_ASPECT_COLOR_BIT, feedback_tex.image, feedback_tex.mem, feedback_tex.view)) {
+                            feedback_tex.w = fw;
+                            feedback_tex.h = fh;
+                        }
+                    }
+                    if (feedback_tex.image) {
+                        transition_image(f.cmd, rtit->second.color_img, VK_IMAGE_ASPECT_COLOR_BIT,
+                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                         VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                         VK_PIPELINE_STAGE_TRANSFER_BIT);
+                        transition_image(f.cmd, feedback_tex.image, VK_IMAGE_ASPECT_COLOR_BIT,
+                                         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                         0, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                         VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+                        VkImageCopy cp{};
+                        cp.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                        cp.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                        cp.extent = {fw, fh, 1};
+                        vk.vkCmdCopyImage(f.cmd, rtit->second.color_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                          feedback_tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+                        transition_image(f.cmd, rtit->second.color_img, VK_IMAGE_ASPECT_COLOR_BIT,
+                                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                         VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT,
+                                         VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+                        transition_image(f.cmd, feedback_tex.image, VK_IMAGE_ASPECT_COLOR_BIT,
+                                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                         VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                                         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+                        return feedback_tex.view;
+                    }
                 }
             }
         }
@@ -1618,6 +1668,7 @@ public:
             rt_pool.clear();
             destroy_texture(white_tex);
             destroy_texture(scanout_tex);
+            destroy_texture(feedback_tex);
 
             for (int i = 0; i < kFramesInFlight; ++i) {
                 FrameSync& f = frames[i];

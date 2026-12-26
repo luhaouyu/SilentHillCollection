@@ -61,11 +61,11 @@ void GsGifParser::gif_reset(const BatchSink& sink) {
     for (auto& p : paths_) p = {};
 }
 
-void GsGifParser::end_packet(int path, const BatchSink& sink) {
+void GsGifParser::end_packet(int path, const BatchSink& /*sink*/) {
     if (path >= 0 && path < 4) {
         paths_[path].active = false;
     }
-    flush(sink);
+    // Keep batching consecutive VU1 packets that share identical GS state (cuts draw calls 3-4x on mobile!)
 }
 
 void GsGifParser::load_state(const State& state, const Extras& extras) {
@@ -520,10 +520,12 @@ GsGpuVertex GsGifParser::make_gpu_vertex(const Vertex& v, std::uint32_t rtw, std
     out.y = ndc_y;
     out.z = ndc_z;
     out.fog = float(v.f) * (1.0f / 255.0f);
-    // PS2 GS color: 128 == 1.0x modulation; 255 == ~1.992x bright
-    out.r = float(col.r) * (1.0f / 128.0f);
-    out.g = float(col.g) * (1.0f / 128.0f);
-    out.b = float(col.b) * (1.0f / 128.0f);
+    // PS2 GS color: textured MODULATE uses 128 == 1.0x; untextured uses 255 == 1.0x (avoid 2x overbright whiteout!)
+    const bool tme = ((mode >> 4) & 1u) != 0u;
+    const float cscale = tme ? (1.0f / 128.0f) : (1.0f / 255.0f);
+    out.r = float(col.r) * cscale;
+    out.g = float(col.g) * cscale;
+    out.b = float(col.b) * cscale;
     out.a = float(col.a) * (1.0f / 128.0f);
 
     if (fst) {

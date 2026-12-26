@@ -2036,6 +2036,13 @@ void read_image(std::uint8_t *data, std::uint32_t qwords) {
     // the ceiling go missing while the camera moves).
     const std::uint32_t spsm = static_cast<std::uint32_t>(key.buf >> 24) & 0x3Fu;
     const bool depth = spsm == PSMZ32 || spsm == PSMZ24 || spsm == PSMZ16 || spsm == PSMZ16S;
+    static const bool fast_readback = std::getenv("PS2_FAST_READBACK") && std::getenv("PS2_FAST_READBACK")[0] == '1';
+    if (fast_readback && depth) {
+        // Mobile TBDR optimization: when HWDownloadMode skips depth GPU readback, do not stall the EE thread
+        // waiting for the drawing thread queue to drain just to receive zero/stale local memory.
+        std::memset(data, 0, bytes);
+        return;
+    }
     if (!depth) {
         std::lock_guard lock(g_cache_mutex);
         const auto it = std::find_if(g_download_cache.begin(), g_download_cache.end(), [&](const CachedDownload &c) { return c.key == key; });

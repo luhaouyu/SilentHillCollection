@@ -71,6 +71,13 @@ jobs:
             rm -f "$RUNNER_TEMP/sh3_vu_dump.tar.gz"
             echo "SH3 VU1 microprograms unpacked: $(ls assets/sh3/vu_dump/*.bin 2>/dev/null | wc -l) files"
           fi
+          if [ -f ci/sh3_overlays.tar.gz.enc ]; then
+            openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
+              -in ci/sh3_overlays.tar.gz.enc -out "$RUNNER_TEMP/sh3_overlays.tar.gz" -pass "file:$RUNNER_TEMP/sh3.key"
+            tar -xzf "$RUNNER_TEMP/sh3_overlays.tar.gz" -C assets/sh3
+            rm -f "$RUNNER_TEMP/sh3_overlays.tar.gz"
+            echo "SH3 EE chapter overlays unpacked: $(ls assets/sh3/overlays/*.bin 2>/dev/null | wc -l) files"
+          fi
           rm -f "$RUNNER_TEMP/xbe.key" "$RUNNER_TEMP/sh3.key"
 
           sha2=$(sha1sum assets/sh2/default.xbe | cut -d' ' -f1)

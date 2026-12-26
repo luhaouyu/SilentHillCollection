@@ -94,11 +94,20 @@ std::vector<Snr2Module> read_overlays(const std::string &dir) {
         Snr2Module o;
         std::ifstream file(path.path(), std::ios::binary);
         o.bytes = std::vector<std::uint8_t>{std::istreambuf_iterator<char>(file), {}};
-        if (o.bytes.size() < 0x400u || o.bytes.size() & 3u) continue;
+        const bool is_mwo3 = o.bytes.size() >= 0x80u && std::memcmp(o.bytes.data(), "MWo3", 4) == 0;
+        if ((!is_mwo3 && o.bytes.size() < 0x400u) || (o.bytes.size() & 3u)) continue;
         o.size = static_cast<std::uint32_t>(o.bytes.size());
         o.base = static_cast<std::uint32_t>(std::stoul(base, nullptr, 16));
-        o.code_begin = 0;
-        o.code_end = o.size;
+        if (is_mwo3) {
+            std::uint32_t codesz = 0;
+            std::memcpy(&codesz, o.bytes.data() + 0x0Cu, 4);
+            if (codesz == 0 || 0x80u + codesz > o.size) continue;
+            o.code_begin = 0x80u;
+            o.code_end = 0x80u + codesz;
+        } else {
+            o.code_begin = 0;
+            o.code_end = o.size;
+        }
         o.name = stem;
         if (std::any_of(overlays.begin(), overlays.end(), [&](const Snr2Module &m) { return m.base == o.base && m.bytes == o.bytes; })) continue;
         overlays.push_back(std::move(o));
@@ -295,12 +304,17 @@ int main(int argc, char **argv) {
                 for (const std::uint32_t entry : it->second) window_tokens[o.base].insert(entry);
         }
         for (const Snr2Module &o : overlays) {
-            Image candidate = Image::raw(o.base, o.bytes, {0, o.size});
+            Image candidate = Image::raw(o.base, o.bytes, {o.base + o.code_begin, o.base + o.code_end});
             std::vector<std::uint32_t> seeds = window_seeds[o.base];
-            for (const std::uint32_t entry : window_tokens[o.base]) seeds.push_back(o.base + entry);
+            if (o.code_begin > 0) {
+                if (const auto it = entries.modules.find(o.name); it != entries.modules.end())
+                    for (const std::uint32_t entry : it->second) seeds.push_back(o.base + entry);
+            } else {
+                for (const std::uint32_t entry : window_tokens[o.base]) seeds.push_back(o.base + entry);
+            }
             const Program signature_program = analyse(candidate, seeds, {});
             std::vector<std::pair<std::uint32_t, std::uint32_t>> signature;
-            for (std::uint32_t at = 0; at + 4 <= o.size; at += 4)
+            for (std::uint32_t at = o.code_begin; at + 4 <= o.code_end; at += 4)
                 if (signature_program.is_code(o.base + at)) {
                     std::uint32_t word = 0;
                     std::memcpy(&word, o.bytes.data() + at, 4);
@@ -319,7 +333,7 @@ int main(int argc, char **argv) {
         }
         for (const Snr2Module &o : overlays) {
             if (!representatives.count(o.name)) continue;
-            images.push_back(Image::raw(o.base, o.bytes, {0, o.size}));
+            images.push_back(Image::raw(o.base, o.bytes, {o.base + o.code_begin, o.base + o.code_end}));
             std::vector<std::uint32_t> seeds = window_seeds[o.base];
             // Entry tokens name module positions, and unlike a relocatable
             // module this image occupies a real address.

@@ -62,8 +62,15 @@ if [ -f assets/sh3/SLUS_206.22 ]; then
             -o "$TOOLS_BUILD/eerecomp"
     fi
     if [ -z "$(ls -A generated/sh3/*.cpp 2>/dev/null || true)" ]; then
-        echo "=== Recompiling Silent Hill 3 (PS2 SLUS-20622) MIPS R5900 -> C++ ==="
-        "$TOOLS_BUILD/eerecomp" assets/sh3/SLUS_206.22 --out generated/sh3 --stats
+        EE_ARGS=(assets/sh3/SLUS_206.22 --out generated/sh3 --stats)
+        if [ -d assets/sh3/overlays ] && [ -n "$(ls -A assets/sh3/overlays/*.bin 2>/dev/null || true)" ]; then
+            EE_ARGS+=(--overlays assets/sh3/overlays)
+        fi
+        if [ -f assets/sh3/overlay_entries.txt ]; then
+            EE_ARGS+=(--entries assets/sh3/overlay_entries.txt)
+        fi
+        echo "=== Recompiling Silent Hill 3 (PS2 SLUS-20622 + chapter overlays) MIPS R5900 -> C++ ==="
+        "$TOOLS_BUILD/eerecomp" "${EE_ARGS[@]}"
     fi
     mkdir -p generated/sh3_vu
     if [ ! -x "$TOOLS_BUILD/vurecomp" ]; then

@@ -615,6 +615,8 @@ int SDL_main(int, char**) {
     setenv("PS2_GS_CACHE", gs_cache.c_str(), 1);
     // Basic blending uses native Vulkan hardware blending: crisp transparent menu text + zero CopyRect stalls on Mali!
     setenv("PS2_GS_BLEND", "1", 1);
+    // Lightweight BobBFF deinterlacing (matches SH3's BFF field parity without Mali's heavy 5-tap Adaptive shader).
+    setenv("PS2_GS_FIXES", "deinterlace=5", 1);
     const std::string vu_dump_dir = proj_dir + "/vu_dump";
     std::filesystem::create_directories(vu_dump_dir, ec);
     setenv("PS2_SCALE", init_scale_pct >= 150 ? "2" : "1", 1);

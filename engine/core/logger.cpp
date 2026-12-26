@@ -41,6 +41,14 @@
 
 namespace fs = std::filesystem;
 
+#ifdef SH_GAME_SH4
+constexpr const char* kLogPrefix = "silenthill4";
+#elif defined(SH_GAME_SH3_PC)
+constexpr const char* kLogPrefix = "silenthill3";
+#else
+constexpr const char* kLogPrefix = "silenthill2";
+#endif
+
 namespace {
 std::mutex g_log_mutex;
 FILE* g_latest_file = nullptr;
@@ -542,7 +550,7 @@ namespace br::logger {
 
 void Initialize(const fs::path& project_dir) {
     std::lock_guard<std::mutex> lk(g_log_mutex);
-    OpenSinksLocked(project_dir, "silenthill2");
+    OpenSinksLocked(project_dir, kLogPrefix);
 }
 
 void InstallCrashHandlers() {
@@ -722,7 +730,7 @@ void ClearLogs() {
     }
     g_warn_count.store(0, std::memory_order_relaxed);
     g_err_count.store(0, std::memory_order_relaxed);
-    OpenSinksLocked(g_project_dir, "silenthill2");
+    OpenSinksLocked(g_project_dir, kLogPrefix);
 }
 
 }  // namespace br::logger
@@ -733,7 +741,7 @@ namespace logx {
 void Init(const std::string& dir, const std::string& prefix, bool /*append*/) {
     std::lock_guard<std::mutex> lk(g_log_mutex);
     if (g_latest_file) return;  // already initialized by br::logger::Initialize
-    OpenSinksLocked(fs::path(dir), prefix.empty() ? "silenthill2" : prefix);
+    OpenSinksLocked(fs::path(dir), prefix.empty() ? kLogPrefix : prefix);
 }
 
 const std::string& Path() { return g_latest_path; }

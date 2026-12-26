@@ -642,8 +642,9 @@ void ParsePcVertexDecl(const uint32_t* decl, gpu::VertexShader& vs) {
 
 void FillDeviceCaps(uint32_t caps_va) {
     if (!caps_va) return;
-    std::memset(kernel::HostPtr(caps_va), 0, 292);
-    // D3DCAPS8 (292 bytes)
+    // Exact sizeof(D3DCAPS8) = 212 bytes (0xD4); do NOT use sizeof(D3DCAPS9)=292 or it overwrites adjacent globals!
+    std::memset(kernel::HostPtr(caps_va), 0, 212);
+    // D3DCAPS8 (212 bytes)
     W32(caps_va + 0, 1);              // DeviceType = D3DDEVTYPE_HAL
     W32(caps_va + 4, 0);              // AdapterOrdinal
     W32(caps_va + 8, 0x00020000u);    // Caps = READ_SCANLINE

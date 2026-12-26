@@ -137,12 +137,11 @@ bool g_sh2_had_voice = false;
 // Detect active SH2 in-engine cutscene OR voiced dialogue:
 //  - 0x00E76F94: GetCutsceneID() (sub_000D9F50) — non-zero for the ENTIRE duration of every in-engine
 //    cutscene (including silent intros before dialogue begins, so frame-counted subtitles never run 2x!).
-//  - 0x00D7EAC0: demo voice stream active (sub_0012C560).
-//  - 0x00D7EAC4: voice.afs single-line dialogue active (sub_0012C610).
-//  - 0x006AF580..0x006AF58C: Criware ADXT handles (ADXT_GetStat byte[+1] in 1..4).
+//  - 0x00D7EAC4: voice.afs single-line dialogue active (set in sub_0012C610, cleared in sub_0012C640).
+//  - 0x006AF580: Criware ADXT voice handle (ADXT_GetStat byte[+1] in 1..4).
+//  (Note: 0x00D7EAC0 is the ambient/BGM ADX init flag that stays 1 during gameplay — never gate on it!)
 inline bool Sh2CutsceneOrVoiceActive() {
     if (mem::IsCommitted(0x00E76F94u) && R32(0x00E76F94u) != 0u) return true;
-    if (mem::IsCommitted(0x00D7EAC0u) && R32(0x00D7EAC0u) != 0u) return true;
     if (mem::IsCommitted(0x00D7EAC4u) && R32(0x00D7EAC4u) != 0u) return true;
     bool playing = false;
     if (mem::IsCommitted(0x006AF580u)) {

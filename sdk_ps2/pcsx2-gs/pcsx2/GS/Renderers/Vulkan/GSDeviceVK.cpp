@@ -965,6 +965,24 @@ bool GSDeviceVK::CreateCommandBuffers()
 			return false;
 		}
 		Vulkan::SetObjectName(m_device, resources.fence, "Frame Fence %u", frame_index);
+#ifdef __ANDROID__
+		{
+			static constexpr VkDescriptorPoolSize tfx_pool_sizes[] = {
+				{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, MAX_DRAW_CALLS_PER_FRAME},
+				{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, MAX_DRAW_CALLS_PER_FRAME * 4},
+				{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, MAX_DRAW_CALLS_PER_FRAME * 2},
+				{VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, MAX_DRAW_CALLS_PER_FRAME * 2},
+			};
+			VkDescriptorPoolCreateInfo dpci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0,
+				MAX_DRAW_CALLS_PER_FRAME, static_cast<u32>(std::size(tfx_pool_sizes)), tfx_pool_sizes};
+			res = vkCreateDescriptorPool(m_device, &dpci, nullptr, &resources.tfx_descriptor_pool);
+			if (res != VK_SUCCESS)
+			{
+				LOG_VULKAN_ERROR(res, "vkCreateDescriptorPool(tfx) failed: ");
+				return false;
+			}
+		}
+#endif
 		++frame_index;
 	}
 
@@ -1430,6 +1448,10 @@ void GSDeviceVK::ActivateCommandBuffer(u32 index)
 	res = vkResetCommandPool(m_device, resources.command_pool, 0);
 	if (res != VK_SUCCESS)
 		LOG_VULKAN_ERROR(res, "vkResetCommandPool failed: ");
+#ifdef __ANDROID__
+	if (resources.tfx_descriptor_pool != VK_NULL_HANDLE)
+		vkResetDescriptorPool(m_device, resources.tfx_descriptor_pool, 0);
+#endif
 
 	// Enable commands to be recorded to the two buffers again.
 	VkCommandBufferBeginInfo begin_info = {
@@ -4032,7 +4054,9 @@ bool GSDeviceVK::CreatePipelineLayouts()
 		return false;
 	Vulkan::SetObjectName(dev, m_tfx_ubo_ds_layout, "TFX UBO descriptor layout");
 
+#ifndef __ANDROID__
 	dslb.SetPushFlag();
+#endif
 	dslb.AddBinding(TFX_TEXTURE_TEXTURE, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
 	dslb.AddBinding(TFX_TEXTURE_PALETTE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
 	dslb.AddBinding(TFX_TEXTURE_RT,
@@ -4908,6 +4932,13 @@ void GSDeviceVK::DestroyResources()
 		}
 		if (resources.command_pool != VK_NULL_HANDLE)
 			vkDestroyCommandPool(m_device, resources.command_pool, nullptr);
+#ifdef __ANDROID__
+		if (resources.tfx_descriptor_pool != VK_NULL_HANDLE)
+		{
+			vkDestroyDescriptorPool(m_device, resources.tfx_descriptor_pool, nullptr);
+			resources.tfx_descriptor_pool = VK_NULL_HANDLE;
+		}
+#endif
 	}
 
 	if (m_timestamp_query_pool != VK_NULL_HANDLE)
@@ -5789,6 +5820,57 @@ bool GSDeviceVK::ApplyTFXState(bool already_execed)
 		};
 		const VkSampler safe_sampler = (m_tfx_sampler != VK_NULL_HANDLE) ? m_tfx_sampler : m_point_sampler;
 
+#ifdef __ANDROID__
+		// Bypass ARM Mali vkCmdPushDescriptorSetKHR driver crash (+0x6c) on set=1 by using
+		// standard core Vulkan 1.0 per-frame descriptor sets for TFX textures.
+		VkDescriptorSet ds = VK_NULL_HANDLE;
+		VkDescriptorSetAllocateInfo dsai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr,
+			m_frame_resources[m_current_frame].tfx_descriptor_pool, 1, &m_tfx_texture_ds_layout};
+		VkResult alloc_res = vkAllocateDescriptorSets(m_device, &dsai, &ds);
+		if (alloc_res != VK_SUCCESS)
+		{
+			if (already_execed)
+			{
+				LOG_VULKAN_ERROR(alloc_res, "vkAllocateDescriptorSets(tfx) failed: ");
+				return false;
+			}
+			ExecuteCommandBufferAndRestartRenderPass(false, "Ran out of TFX descriptor sets");
+			return ApplyTFXState(true);
+		}
+
+		{
+			GSTextureVK* t0 = SafeTex(TFX_TEXTURE_TEXTURE);
+			dsub.AddCombinedImageSamplerDescriptorWrite(
+				ds, TFX_TEXTURE_TEXTURE, t0->GetView(), safe_sampler, t0->GetVkLayout());
+			GSTextureVK* t1 = SafeTex(TFX_TEXTURE_PALETTE);
+			dsub.AddImageDescriptorWrite(ds, TFX_TEXTURE_PALETTE, t1->GetView(), t1->GetVkLayout());
+			GSTextureVK* t2 = SafeTex(TFX_TEXTURE_RT);
+			if (m_features.texture_barrier && !UseFeedbackLoopLayout())
+				dsub.AddInputAttachmentDescriptorWrite(ds, TFX_TEXTURE_RT, t2->GetView(), VK_IMAGE_LAYOUT_GENERAL);
+			else
+				dsub.AddImageDescriptorWrite(ds, TFX_TEXTURE_RT, t2->GetView(), t2->GetVkLayout());
+			GSTextureVK* t3 = SafeTex(TFX_TEXTURE_PRIMID);
+			dsub.AddImageDescriptorWrite(ds, TFX_TEXTURE_PRIMID, t3->GetView(), t3->GetVkLayout());
+			GSTextureVK* t4 = SafeTex(TFX_TEXTURE_DEPTH);
+			if (m_features.texture_barrier && !UseFeedbackLoopLayout())
+				dsub.AddInputAttachmentDescriptorWrite(ds, TFX_TEXTURE_DEPTH, t4->GetView(), VK_IMAGE_LAYOUT_GENERAL);
+			else
+				dsub.AddImageDescriptorWrite(ds, TFX_TEXTURE_DEPTH, t4->GetView(), t4->GetVkLayout());
+			GSTextureVK* t5 = SafeTex(TFX_TEXTURE_RT_ROV);
+			dsub.AddImageDescriptorWrite(ds, TFX_TEXTURE_RT_ROV, t5->GetView(), t5->GetVkLayout(), true);
+			GSTextureVK* t6 = SafeTex(TFX_TEXTURE_DEPTH_ROV);
+			dsub.AddImageDescriptorWrite(ds, TFX_TEXTURE_DEPTH_ROV, t6->GetView(), t6->GetVkLayout(), true);
+		}
+		dsub.Update(m_device);
+		vkCmdBindDescriptorSets(cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tfx_pipeline_layout,
+			TFX_DESCRIPTOR_SET_TEXTURES, 1, &ds, 0, nullptr);
+		static bool s_logged_first_tfx = false;
+		if (!s_logged_first_tfx)
+		{
+			s_logged_first_tfx = true;
+			Console.WriteLn("VK: Android TFX standard descriptor set bound cleanly (first 3D draw!)");
+		}
+#else
 		if (flags & DIRTY_FLAG_TFX_TEXTURE_TEX)
 		{
 			GSTextureVK* t = SafeTex(TFX_TEXTURE_TEXTURE);
@@ -5843,6 +5925,7 @@ bool GSDeviceVK::ApplyTFXState(bool already_execed)
 		}
 
 		dsub.PushUpdate(cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tfx_pipeline_layout, TFX_DESCRIPTOR_SET_TEXTURES);
+#endif
 	}
 
 	ApplyBaseState(flags, cmdbuf);

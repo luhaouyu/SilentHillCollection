@@ -717,7 +717,9 @@ public final class LauncherActivity extends Activity {
         getSharedPreferences(BG_PREFS, MODE_PRIVATE).edit().clear().apply();
         if (backdropView != null) {
             backdropView.setVideoBackgroundActive(false);
-            backdropView.setCustomBackground(null);
+            Bitmap defBg = loadDefaultLauncherBackground();
+            customBgBitmap = defBg;
+            backdropView.setCustomBackground(defBg);
         }
     }
 
@@ -754,7 +756,20 @@ public final class LauncherActivity extends Activity {
             }
         }
         backdropView.setVideoBackgroundActive(false);
-        backdropView.setCustomBackground(null);
+        Bitmap defBg = loadDefaultLauncherBackground();
+        if (customBgBitmap != null && customBgBitmap != defBg) customBgBitmap.recycle();
+        customBgBitmap = defBg;
+        backdropView.setCustomBackground(defBg);
+    }
+
+    private Bitmap loadDefaultLauncherBackground() {
+        try (InputStream is = getAssets().open("default_launcher_bg.jpg")) {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            return BitmapFactory.decodeStream(is, null, opts);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private File findAutoBackgroundImage() {

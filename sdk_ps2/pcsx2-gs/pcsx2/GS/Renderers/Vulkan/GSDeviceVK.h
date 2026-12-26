@@ -221,6 +221,9 @@ private:
 	{
 		// [0] - Init (upload) command buffer, [1] - draw command buffer
 		VkCommandPool command_pool = VK_NULL_HANDLE;
+#ifdef __ANDROID__
+		VkDescriptorPool tfx_descriptor_pool = VK_NULL_HANDLE;
+#endif
 		std::array<VkCommandBuffer, 2> command_buffers{VK_NULL_HANDLE, VK_NULL_HANDLE};
 		VkFence fence = VK_NULL_HANDLE;
 		u64 fence_counter = 0;

@@ -30,6 +30,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -302,7 +303,27 @@ public final class LauncherActivity extends Activity {
         // 2. Minimal Vertical List Mode
         buildVerticalMode();
 
-        // 3. Single small (?) Help button in top-right corner (zero clutter bar!)
+        // 3. Minimal top-right corner controls: small BG + (?) Help circles (zero bar clutter)
+        LinearLayout cornerRow = new LinearLayout(this);
+        cornerRow.setOrientation(LinearLayout.HORIZONTAL);
+        cornerRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView bgBtn = new TextView(this);
+        bgBtn.setText("BG");
+        bgBtn.setTextSize(10.5f);
+        bgBtn.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        bgBtn.setTextColor(0xD8F8FAFC);
+        bgBtn.setGravity(Gravity.CENTER);
+        GradientDrawable bgCircle = new GradientDrawable();
+        bgCircle.setShape(GradientDrawable.OVAL);
+        bgCircle.setColor(0x800B0E14);
+        bgCircle.setStroke(dp(1), 0x40FFFFFF);
+        bgBtn.setBackground(bgCircle);
+        bgBtn.setOnClickListener(v -> showBackgroundPickerMenu());
+        LinearLayout.LayoutParams bgLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        bgLp.rightMargin = dp(8);
+        cornerRow.addView(bgBtn, bgLp);
+
         TextView helpBtn = new TextView(this);
         helpBtn.setText("?");
         helpBtn.setTextSize(14f);
@@ -315,11 +336,14 @@ public final class LauncherActivity extends Activity {
         circle.setStroke(dp(1), 0x40FFFFFF);
         helpBtn.setBackground(circle);
         helpBtn.setOnClickListener(v -> showHelpDialog());
+        cornerRow.addView(helpBtn, new LinearLayout.LayoutParams(dp(34), dp(34)));
 
-        FrameLayout.LayoutParams helpLp = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP | Gravity.END);
+        FrameLayout.LayoutParams helpLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
         helpLp.topMargin = dp(14);
-        helpLp.rightMargin = dp(18);
-        rootLayout.addView(helpBtn, helpLp);
+        helpLp.rightMargin = dp(16);
+        rootLayout.addView(cornerRow, helpLp);
 
         setContentView(rootLayout);
     }
@@ -574,37 +598,34 @@ public final class LauncherActivity extends Activity {
     private void showHelpDialog() {
         if (helpDialog != null && helpDialog.isShowing()) return;
 
+        ScrollView scroll = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(18), dp(20), dp(16));
+        box.setPadding(dp(18), dp(14), dp(18), dp(14));
         GradientDrawable boxBg = new GradientDrawable();
         boxBg.setColor(0xF20D1017);
         boxBg.setCornerRadius(dp(14));
         boxBg.setStroke(dp(1), 0x38FFFFFF);
-        box.setBackground(boxBg);
+        scroll.setBackground(boxBg);
+        scroll.addView(box);
 
         TextView head = new TextView(this);
         head.setText("Cara Menaruh File Game");
-        head.setTextSize(15f);
+        head.setTextSize(14f);
         head.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         head.setTextColor(0xFFF8FAFC);
         box.addView(head);
 
         TextView body = new TextView(this);
         body.setText(
-                "\n• Silent Hill 2 & 4 (Xbox ISO)\n"
-                + "  Taruh file .iso di:\n"
+                "\n• SH2 & SH4 (Xbox ISO):\n"
                 + "  /storage/emulated/0/SilentHillCollection/\n\n"
-                + "• Silent Hill 3 (Versi PC)\n"
-                + "  Ekstrak sh3.exe + folder data/ ke:\n"
-                + "  /storage/emulated/0/SilentHillCollection/sh3_pc/\n\n"
-                + "• Background Kustom (Opsional)\n"
-                + "  Taruh background.jpg/.png di folder SilentHillCollection\n"
-                + "  atau pilih lewat tombol di bawah."
+                + "• SH3 (PC — sh3.exe + data/):\n"
+                + "  /storage/emulated/0/SilentHillCollection/sh3_pc/"
         );
-        body.setTextSize(12f);
+        body.setTextSize(11.5f);
         body.setTextColor(0xFFD1D5DB);
-        body.setLineSpacing(dp(2), 1.0f);
+        body.setLineSpacing(dp(1), 1.0f);
         box.addView(body);
 
         LinearLayout actions = new LinearLayout(this);
@@ -612,7 +633,7 @@ public final class LauncherActivity extends Activity {
         actions.setGravity(Gravity.END);
         LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        actLp.topMargin = dp(16);
+        actLp.topMargin = dp(12);
         box.addView(actions, actLp);
 
         actions.addView(makeSmallActionBtn(verticalMode ? "Carousel" : "List", 0xFF1F2937, v -> {
@@ -626,7 +647,7 @@ public final class LauncherActivity extends Activity {
         View sp1 = new View(this);
         actions.addView(sp1, new LinearLayout.LayoutParams(dp(8), 1));
 
-        actions.addView(makeSmallActionBtn("Background", 0xFF1F2937, v -> {
+        actions.addView(makeSmallActionBtn("Pilih PNG/MP4", 0xFF1F2937, v -> {
             if (helpDialog != null) helpDialog.dismiss();
             showBackgroundPickerMenu();
         }));
@@ -638,7 +659,7 @@ public final class LauncherActivity extends Activity {
             if (helpDialog != null) helpDialog.dismiss();
         }));
 
-        AlertDialog dlg = new AlertDialog.Builder(this).setView(box).create();
+        AlertDialog dlg = new AlertDialog.Builder(this).setView(scroll).create();
         if (dlg.getWindow() != null) {
             dlg.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         }

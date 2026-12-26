@@ -255,15 +255,18 @@ struct PcTexture {
     uint32_t com_va = 0;
     uint32_t hdr_va = 0;   // 24-byte D3DPixelContainer for gpu::Describe
     uint32_t data_va = 0;
-    uint32_t width = 0, height = 0, levels = 1;
+    uint32_t width = 0, height = 0, depth = 1, levels = 1;
     uint32_t pc_fmt = D3DFMT_A8R8G8B8;
     uint32_t xbox_fmt = 0x12;
     uint32_t pitch = 0;
+    uint32_t slice_pitch = 0;
     uint32_t usage = 0;
     uint32_t pool = 0;
     bool compressed = false;
     bool pow2_mip = false;
-    std::vector<uint32_t> level_surf_ids;
+    bool is_cube = false;
+    bool is_volume = false;
+    std::vector<uint32_t> level_surf_ids;  // for cube: index = face * levels + level
     uint32_t refcount = 1;
 };
 
@@ -323,6 +326,8 @@ StateBlock g_rec_sb;
 uint32_t g_vt_d3d8 = 0;
 uint32_t g_vt_dev8 = 0;
 uint32_t g_vt_tex8 = 0;
+uint32_t g_vt_cubetex8 = 0;
+uint32_t g_vt_voltex8 = 0;
 uint32_t g_vt_surf8 = 0;
 uint32_t g_vt_vb8 = 0;
 uint32_t g_vt_ib8 = 0;
@@ -865,7 +870,93 @@ WIN32_STDCALL(Tex_LockRect, 5) {
 WIN32_STDCALL(Tex_UnlockRect, 2) {
     std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
     if (auto t = FindTexture(a[0])) {
-        gpu::MarkDirty(t->hdr_va);
+        if (t->hdr_va) gpu::MarkDirty(t->hdr_va);
+    }
+    return D3D_OK;
+}
+
+// ============================================================================
+// IDirect3DCubeTexture8 (19 methods — FaceType param on slots 15..18)
+// ============================================================================
+
+WIN32_STDCALL(Cube_GetType, 1) { (void)a; return 5; }  // D3DRTYPE_CUBETEXTURE
+WIN32_STDCALL(Cube_GetCubeMapSurface, 4) {
+    std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
+    auto t = FindTexture(a[0]);
+    uint32_t face = a[1], lvl = a[2], out_pp = a[3];
+    if (!t || !out_pp || face >= 6 || lvl >= t->levels) return D3DERR_INVALIDCALL;
+    uint32_t idx = face * t->levels + lvl;
+    if (idx >= t->level_surf_ids.size()) return D3DERR_INVALIDCALL;
+    auto s = g_surfaces[t->level_surf_ids[idx]];
+    s->refcount++;
+    W32(out_pp, s->com_va);
+    return D3D_OK;
+}
+WIN32_STDCALL(Cube_LockRect, 6) {
+    std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
+    auto t = FindTexture(a[0]);
+    uint32_t face = a[1], lvl = a[2], lr = a[3], rect_va = a[4];
+    if (!t || !lr || face >= 6 || lvl >= t->levels) return D3DERR_INVALIDCALL;
+    uint32_t idx = face * t->levels + lvl;
+    if (idx >= t->level_surf_ids.size()) return D3DERR_INVALIDCALL;
+    auto s = g_surfaces[t->level_surf_ids[idx]];
+    uint32_t off = 0;
+    if (rect_va) {
+        uint32_t x = R32(rect_va + 0), y = R32(rect_va + 4);
+        MappedFmt mf{};
+        MapPcFormat(s->pc_fmt, mf);
+        if (mf.compressed) off = (y / 4) * s->pitch + (x / 4) * mf.block_bytes;
+        else off = y * s->pitch + x * mf.bpp;
+    }
+    W32(lr + 0, s->pitch);
+    W32(lr + 4, s->data_va + off);
+    return D3D_OK;
+}
+WIN32_STDCALL(Cube_UnlockRect, 3) {
+    std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
+    if (auto t = FindTexture(a[0])) {
+        if (t->hdr_va) gpu::MarkDirty(t->hdr_va);
+    }
+    return D3D_OK;
+}
+
+// ============================================================================
+// IDirect3DVolumeTexture8 (19 methods)
+// ============================================================================
+
+WIN32_STDCALL(Vol_GetType, 1) { (void)a; return 4; }  // D3DRTYPE_VOLUMETEXTURE
+WIN32_STDCALL(Vol_GetLevelDesc, 3) {
+    std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
+    auto t = FindTexture(a[0]);
+    uint32_t lvl = a[1], d = a[2];
+    if (!t || !d || lvl >= t->levels) return D3DERR_INVALIDCALL;
+    uint32_t lw = std::max(1u, t->width >> lvl);
+    uint32_t lh = std::max(1u, t->height >> lvl);
+    uint32_t ld = std::max(1u, t->depth >> lvl);
+    W32(d + 0, t->pc_fmt);
+    W32(d + 4, 2);  // D3DRTYPE_VOLUME
+    W32(d + 8, t->usage);
+    W32(d + 12, t->pool);
+    W32(d + 16, t->slice_pitch * ld);
+    W32(d + 20, lw);
+    W32(d + 24, lh);
+    W32(d + 28, ld);
+    return D3D_OK;
+}
+WIN32_STDCALL(Vol_LockBox, 5) {
+    std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
+    auto t = FindTexture(a[0]);
+    uint32_t lvl = a[1], lb = a[2];
+    if (!t || !lb || lvl >= t->levels || !t->data_va) return D3DERR_INVALIDCALL;
+    W32(lb + 0, t->pitch);
+    W32(lb + 4, t->slice_pitch);
+    W32(lb + 8, t->data_va);
+    return D3D_OK;
+}
+WIN32_STDCALL(Vol_UnlockBox, 2) {
+    std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
+    if (auto t = FindTexture(a[0])) {
+        if (t->hdr_va) gpu::MarkDirty(t->hdr_va);
     }
     return D3D_OK;
 }
@@ -1141,15 +1232,42 @@ WIN32_STDCALL(Dev_CreateTexture, 8) {
 
 WIN32_STDCALL(Dev_CreateVolumeTexture, 9) {
     std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
-    uint32_t out_pp = a[8];
+    uint32_t w = std::max(1u, a[1]), h = std::max(1u, a[2]), d = std::max(1u, a[3]);
+    uint32_t levels = a[4], usage = a[5], pc_fmt = a[6], pool = a[7], out_pp = a[8];
     if (!out_pp) return D3DERR_INVALIDCALL;
-    // Return a minimal valid texture object so capability probes & Release() succeed cleanly
+    MappedFmt mf{};
+    if (!MapPcFormat(pc_fmt, mf)) {
+        pc_fmt = D3DFMT_A8R8G8B8;
+        mf = {0x12, 4, false, 0};
+    }
+    uint32_t row_pitch = mf.compressed ? std::max(1u, (w + 3u) / 4u) * mf.block_bytes : ((w * mf.bpp + 63u) & ~63u);
+    uint32_t slice_rows = mf.compressed ? std::max(1u, (h + 3u) / 4u) : h;
+    uint32_t slice_pitch = row_pitch * slice_rows;
+    uint32_t total = std::max(256u, slice_pitch * d);
+    uint32_t data_va = mem::AllocContiguous(total, 0, 0xFFFFFFFFu, 0x1000u);
+    if (!data_va) return D3DERR_OUTOFVIDEOMEMORY;
+    std::memset(kernel::HostPtr(data_va), 0, total);
+
     auto tex = std::make_shared<PcTexture>();
     tex->id = g_next_res_id++;
-    tex->width = std::max(1u, a[1]);
-    tex->height = std::max(1u, a[2]);
-    tex->levels = 1;
-    tex->com_va = AllocComObject(g_vt_tex8, tex->id);
+    tex->width = w;
+    tex->height = h;
+    tex->depth = d;
+    tex->levels = std::max(1u, levels ? levels : 1u);
+    tex->pc_fmt = pc_fmt;
+    tex->xbox_fmt = mf.xbox_fmt;
+    tex->pitch = row_pitch;
+    tex->slice_pitch = slice_pitch;
+    tex->usage = usage;
+    tex->pool = pool;
+    tex->data_va = data_va;
+    tex->is_volume = true;
+    auto s0 = CreateSurfaceObj(w, h, pc_fmt, usage, pool, data_va, row_pitch, tex->id, 0);
+    if (s0) {
+        tex->hdr_va = s0->hdr_va;
+        tex->level_surf_ids.push_back(s0->id);
+    }
+    tex->com_va = AllocComObject(g_vt_voltex8, tex->id);
     g_textures[tex->id] = tex;
     W32(out_pp, tex->com_va);
     return D3D_OK;
@@ -1157,23 +1275,45 @@ WIN32_STDCALL(Dev_CreateVolumeTexture, 9) {
 
 WIN32_STDCALL(Dev_CreateCubeTexture, 7) {
     std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
-    uint32_t edge = std::max(1u, a[1]), usage = a[3], pc_fmt = a[4], pool = a[5], out_pp = a[6];
+    uint32_t edge = std::max(1u, a[1]), levels = a[2], usage = a[3], pc_fmt = a[4], pool = a[5], out_pp = a[6];
     if (!out_pp) return D3DERR_INVALIDCALL;
+    MappedFmt mf{};
+    if (!MapPcFormat(pc_fmt, mf)) {
+        pc_fmt = D3DFMT_A8R8G8B8;
+        mf = {0x12, 4, false, 0};
+    }
+    if (levels == 0) {
+        levels = 1;
+        uint32_t te = edge;
+        while (te > 1) { te = std::max(1u, te >> 1); levels++; }
+    }
     auto tex = std::make_shared<PcTexture>();
     tex->id = g_next_res_id++;
     tex->width = edge;
     tex->height = edge;
-    tex->levels = 1;
+    tex->levels = levels;
     tex->pc_fmt = pc_fmt;
+    tex->xbox_fmt = mf.xbox_fmt;
     tex->usage = usage;
     tex->pool = pool;
-    auto s = CreateSurfaceObj(edge, edge, pc_fmt, usage, pool, 0, 0, tex->id, 0);
-    if (s) {
-        tex->hdr_va = s->hdr_va;
-        tex->data_va = s->data_va;
-        tex->level_surf_ids.push_back(s->id);
+    tex->compressed = mf.compressed;
+    tex->is_cube = true;
+    tex->level_surf_ids.reserve(6u * levels);
+    // Allocate 6 faces x mip levels cleanly so Cube_LockRect(face, level) gets real writable surfaces
+    for (uint32_t face = 0; face < 6; ++face) {
+        for (uint32_t l = 0; l < levels; ++l) {
+            uint32_t le = std::max(1u, edge >> l);
+            auto s = CreateSurfaceObj(le, le, pc_fmt, usage, pool, 0, 0, tex->id, l);
+            if (!s) return D3DERR_OUTOFVIDEOMEMORY;
+            if (face == 0 && l == 0) {
+                tex->hdr_va = s->hdr_va;
+                tex->data_va = s->data_va;
+                tex->pitch = s->pitch;
+            }
+            tex->level_surf_ids.push_back(s->id);
+        }
     }
-    tex->com_va = AllocComObject(g_vt_tex8, tex->id);
+    tex->com_va = AllocComObject(g_vt_cubetex8, tex->id);
     g_textures[tex->id] = tex;
     W32(out_pp, tex->com_va);
     return D3D_OK;
@@ -1964,6 +2104,48 @@ void RegisterD3D8Imports() {
         thunk_D3dStubOk2,         // 18 AddDirtyRect
     };
     g_vt_tex8 = MakeComVtable(kTex8Vt, std::size(kTex8Vt));
+
+    static X86Func* const kCubeTex8Vt[] = {
+        thunk_D3dStubQI, thunk_Tex_AddRef, thunk_Tex_Release,
+        thunk_Surf_GetDevice,     // 3
+        thunk_D3dStubOk5,         // 4 SetPrivateData
+        thunk_D3dStubOk4,         // 5 GetPrivateData
+        thunk_D3dStubOk2,         // 6 FreePrivateData
+        thunk_D3dStubOk2,         // 7 SetPriority
+        thunk_D3dStubOk1,         // 8 GetPriority
+        thunk_D3dStubOk1,         // 9 PreLoad
+        thunk_Cube_GetType,       // 10
+        thunk_D3dStubOk2,         // 11 SetLOD
+        thunk_D3dStubOk1,         // 12 GetLOD
+        thunk_Tex_GetLevelCount,  // 13
+        thunk_Tex_GetLevelDesc,   // 14
+        thunk_Cube_GetCubeMapSurface, // 15 (4 args: this, face, level, out)
+        thunk_Cube_LockRect,      // 16 (6 args: this, face, level, lr, rect, flags)
+        thunk_Cube_UnlockRect,    // 17 (3 args: this, face, level)
+        thunk_D3dStubOk3,         // 18 AddDirtyRect (3 args: this, face, rect)
+    };
+    g_vt_cubetex8 = MakeComVtable(kCubeTex8Vt, std::size(kCubeTex8Vt));
+
+    static X86Func* const kVolTex8Vt[] = {
+        thunk_D3dStubQI, thunk_Tex_AddRef, thunk_Tex_Release,
+        thunk_Surf_GetDevice,     // 3
+        thunk_D3dStubOk5,         // 4 SetPrivateData
+        thunk_D3dStubOk4,         // 5 GetPrivateData
+        thunk_D3dStubOk2,         // 6 FreePrivateData
+        thunk_D3dStubOk2,         // 7 SetPriority
+        thunk_D3dStubOk1,         // 8 GetPriority
+        thunk_D3dStubOk1,         // 9 PreLoad
+        thunk_Vol_GetType,        // 10
+        thunk_D3dStubOk2,         // 11 SetLOD
+        thunk_D3dStubOk1,         // 12 GetLOD
+        thunk_Tex_GetLevelCount,  // 13
+        thunk_Vol_GetLevelDesc,   // 14
+        thunk_Tex_GetSurfaceLevel,// 15 GetVolumeLevel (3 args)
+        thunk_Vol_LockBox,        // 16 (5 args)
+        thunk_Vol_UnlockBox,      // 17 (2 args)
+        thunk_D3dStubOk2,         // 18 AddDirtyBox (2 args)
+    };
+    g_vt_voltex8 = MakeComVtable(kVolTex8Vt, std::size(kVolTex8Vt));
 
     static X86Func* const kBuf8Vt[] = {
         thunk_D3dStubQI, thunk_Buf_AddRef, thunk_Buf_Release,

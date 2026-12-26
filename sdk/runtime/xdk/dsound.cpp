@@ -75,6 +75,10 @@ X86Func* Find(uint32_t guest);
 #define SYM_IDirectSoundStream_SetEG FFFFFF0C
 #define HAS_IDirectSoundStream_SetEG 0
 #endif
+#ifndef SYM_IDirectSoundBuffer_PlayEx
+#define SYM_IDirectSoundBuffer_PlayEx FFFFFF0D
+#define HAS_IDirectSoundBuffer_PlayEx 0
+#endif
 
 namespace {
 
@@ -457,7 +461,7 @@ static void AuditExports() {
         SYM(IDirectSoundBuffer_StopEx),
         SYM(XAudioDownloadEffectsImage), SYM(DirectSoundCreateBuffer), SYM(IDirectSound_CreateSoundBuffer),
         SYM(IDirectSoundBuffer_Release), SYM(IDirectSoundBuffer_Unlock), SYM(IDirectSoundBuffer_SetBufferData),
-        SYM(IDirectSoundBuffer_Play), SYM(IDirectSoundBuffer_Stop), SYM(IDirectSoundBuffer_SetLoopRegion),
+        SYM(IDirectSoundBuffer_Play), SYM(IDirectSoundBuffer_PlayEx), SYM(IDirectSoundBuffer_Stop), SYM(IDirectSoundBuffer_SetLoopRegion),
         SYM(IDirectSoundBuffer_GetStatus), SYM(IDirectSoundBuffer_GetCurrentPosition), SYM(IDirectSoundBuffer_SetCurrentPosition),
         SYM(IDirectSoundBuffer_Lock), SYM(IDirectSoundBuffer_SetVolume), SYM(IDirectSoundBuffer_SetFrequency),
         SYM(IDirectSoundBuffer_SetFilter), SYM(IDirectSoundBuffer_SetHeadroom), SYM(IDirectSoundBuffer_SetMixBinVolumes),
@@ -671,6 +675,8 @@ BUFFER(Play, 4) {
               v.nbins, g[0][0], g[0][1]);
     return 0;
 }
+// (this, rtTimeStamp_lo, rtTimeStamp_hi, dwFlags) — identical flags layout to Play
+BUFFER(PlayEx, 4) { return buf_Play(v, a); }
 BUFFER(Stop, 1) {
     v.playing = false;
     v.pos = 0;

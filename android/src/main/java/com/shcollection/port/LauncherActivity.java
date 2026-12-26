@@ -3,16 +3,23 @@ package com.shcollection.port;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaPlayer;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -22,8 +29,10 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 
 /**
@@ -76,7 +85,16 @@ public final class LauncherActivity extends Activity {
 
     private int selectedIndex = 0;
 
+    private static final int REQ_PICK_BG_IMAGE = 7711;
+    private static final int REQ_PICK_BG_VIDEO = 7712;
+    private static final String BG_PREFS = "shcollection_launcher_bg";
+
     private CollectionBackdropView backdropView;
+    private TextureView videoBgView;
+    private MediaPlayer bgPlayer;
+    private Surface bgVideoSurface;
+    private Bitmap customBgBitmap;
+    private String activeVideoPath;
     private FrameLayout carouselHost;
     private final ReflectedPosterCard[] cards = new ReflectedPosterCard[3];
     private final View[] pageDots = new View[3];
@@ -99,6 +117,7 @@ public final class LauncherActivity extends Activity {
         loadPosterAssets();
         buildUi();
         hideSystemBars();
+        applySavedCustomBackground();
         refreshIsoStatuses();
         selectGame(selectedIndex, false);
 
@@ -124,6 +143,7 @@ public final class LauncherActivity extends Activity {
                         games[i].playable ? ReflectedPosterCard.STATUS_NO_ISO : ReflectedPosterCard.STATUS_COMING_SOON);
             }
             backdropView.setTheme(games[selectedIndex].posterBitmap, games[selectedIndex].mistColor);
+            applySavedCustomBackground();
             refreshIsoStatuses();
             updateBottomDock();
         }
@@ -140,6 +160,9 @@ public final class LauncherActivity extends Activity {
         super.onResume();
         hideSystemBars();
         if (backdropView != null) backdropView.startAnimation();
+        if (bgPlayer != null) {
+            try { bgPlayer.start(); } catch (Throwable ignored) {}
+        }
         if (waitingForStorage && ProjectStorage.hasAllFilesAccess(this)) {
             waitingForStorage = false;
             if (permissionDialog != null && permissionDialog.isShowing()) {
@@ -152,6 +175,7 @@ public final class LauncherActivity extends Activity {
                         games[i].playable ? ReflectedPosterCard.STATUS_NO_ISO : ReflectedPosterCard.STATUS_COMING_SOON);
             }
             backdropView.setTheme(games[selectedIndex].posterBitmap, games[selectedIndex].mistColor);
+            applySavedCustomBackground();
         }
         refreshIsoStatuses();
         updateBottomDock();
@@ -160,7 +184,16 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onPause() {
         if (backdropView != null) backdropView.stopAnimation();
+        if (bgPlayer != null) {
+            try { if (bgPlayer.isPlaying()) bgPlayer.pause(); } catch (Throwable ignored) {}
+        }
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        releaseVideoBackground();
+        super.onDestroy();
     }
 
     private void hideSystemBars() {
@@ -238,6 +271,34 @@ public final class LauncherActivity extends Activity {
     private void buildUi() {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF06070A);
+
+        // 0. Optional looping MP4/WebM custom video background behind animated overlay
+        videoBgView = new TextureView(this);
+        videoBgView.setVisibility(View.GONE);
+        videoBgView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            @Override
+            public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
+                bgVideoSurface = new Surface(surface);
+                if (activeVideoPath != null) startVideoPlayback(activeVideoPath);
+            }
+            @Override
+            public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
+                updateVideoCenterCrop();
+            }
+            @Override
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
+                releaseVideoBackground();
+                if (bgVideoSurface != null) {
+                    bgVideoSurface.release();
+                    bgVideoSurface = null;
+                }
+                return true;
+            }
+            @Override
+            public void onSurfaceTextureUpdated(SurfaceTexture surface) {}
+        });
+        root.addView(videoBgView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // 1. Live 60 FPS animated backdrop (key art crossfade + random floating gamepad symbols + ash)
         backdropView = new CollectionBackdropView(this);
@@ -330,6 +391,9 @@ public final class LauncherActivity extends Activity {
         topBar.addView(brand, brandLp);
 
         // Right utility pills
+        topBar.addView(makeTopPill("BG", v -> showCustomBackgroundDialog()));
+        View bgSpacer = new View(this);
+        topBar.addView(bgSpacer, new LinearLayout.LayoutParams(dp(8), 1));
         topBar.addView(makeTopPill("ISO PATHS", v -> showStorageInfoDialog()));
         View spacer = new View(this);
         topBar.addView(spacer, new LinearLayout.LayoutParams(dp(8), 1));
@@ -555,6 +619,223 @@ public final class LauncherActivity extends Activity {
                 })
                 .setNegativeButton("Batal", null)
                 .show();
+    }
+
+    private void showCustomBackgroundDialog() {
+        String[] items = new String[] {
+                "Pilih Gambar Background (JPG / PNG)",
+                "Pilih Video Background (MP4 Looping)",
+                "Reset ke Default"
+        };
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Custom Background Launcher")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        launchFilePicker("image/*", REQ_PICK_BG_IMAGE);
+                    } else if (which == 1) {
+                        launchFilePicker("video/*", REQ_PICK_BG_VIDEO);
+                    } else {
+                        clearCustomBackground();
+                        Toast.makeText(this, "Background dikembalikan ke default", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void launchFilePicker(String mime, int reqCode) {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType(mime);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(i, reqCode);
+        } catch (Throwable t) {
+            Toast.makeText(this, "Tidak bisa membuka pemilih file", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        if (requestCode == REQ_PICK_BG_IMAGE) {
+            File out = new File(getFilesDir(), "custom_launcher_bg.img");
+            if (copyUriToFile(uri, out, 25L * 1024L * 1024L)) {
+                SharedPreferences sp = getSharedPreferences(BG_PREFS, MODE_PRIVATE);
+                sp.edit().putString("type", "image").putString("path", out.getAbsolutePath()).apply();
+                applySavedCustomBackground();
+                Toast.makeText(this, "Background gambar diterapkan!", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Gagal memuat gambar background", Toast.LENGTH_SHORT).show();
+            }
+        } else if (requestCode == REQ_PICK_BG_VIDEO) {
+            File out = new File(getFilesDir(), "custom_launcher_bg.mp4");
+            if (copyUriToFile(uri, out, 80L * 1024L * 1024L)) {
+                SharedPreferences sp = getSharedPreferences(BG_PREFS, MODE_PRIVATE);
+                sp.edit().putString("type", "video").putString("path", out.getAbsolutePath()).apply();
+                applySavedCustomBackground();
+                Toast.makeText(this, "Background video diterapkan!", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Video gagal dimuat (maks 80 MB)", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private boolean copyUriToFile(Uri uri, File dst, long maxBytes) {
+        try (InputStream is = getContentResolver().openInputStream(uri);
+             FileOutputStream os = new FileOutputStream(dst)) {
+            if (is == null) return false;
+            byte[] buf = new byte[32768];
+            long total = 0;
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                total += n;
+                if (total > maxBytes) {
+                    dst.delete();
+                    return false;
+                }
+                os.write(buf, 0, n);
+            }
+            return total > 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void clearCustomBackground() {
+        releaseVideoBackground();
+        activeVideoPath = null;
+        if (videoBgView != null) videoBgView.setVisibility(View.GONE);
+        if (customBgBitmap != null) {
+            customBgBitmap.recycle();
+            customBgBitmap = null;
+        }
+        new File(getFilesDir(), "custom_launcher_bg.img").delete();
+        new File(getFilesDir(), "custom_launcher_bg.mp4").delete();
+        getSharedPreferences(BG_PREFS, MODE_PRIVATE).edit().clear().apply();
+        if (backdropView != null) {
+            backdropView.setVideoBackgroundActive(false);
+            backdropView.setCustomBackground(null);
+        }
+    }
+
+    private void applySavedCustomBackground() {
+        if (backdropView == null) return;
+        SharedPreferences sp = getSharedPreferences(BG_PREFS, MODE_PRIVATE);
+        String type = sp.getString("type", "");
+        String path = sp.getString("path", "");
+
+        if ("video".equals(type) && path != null && new File(path).isFile()) {
+            activeVideoPath = path;
+            if (customBgBitmap != null) { customBgBitmap.recycle(); customBgBitmap = null; }
+            backdropView.setVideoBackgroundActive(true);
+            videoBgView.setVisibility(View.VISIBLE);
+            if (videoBgView.isAvailable() && bgVideoSurface != null) {
+                startVideoPlayback(path);
+            }
+            return;
+        }
+
+        releaseVideoBackground();
+        activeVideoPath = null;
+        if (videoBgView != null) videoBgView.setVisibility(View.GONE);
+
+        File imgFile = ("image".equals(type) && path != null && new File(path).isFile())
+                ? new File(path) : findAutoBackgroundImage();
+        if (imgFile != null && imgFile.isFile()) {
+            Bitmap bmp = decodeScaledBitmap(imgFile.getAbsolutePath(), 1600, 900);
+            if (bmp != null) {
+                if (customBgBitmap != null && customBgBitmap != bmp) customBgBitmap.recycle();
+                customBgBitmap = bmp;
+                backdropView.setCustomBackground(bmp);
+                return;
+            }
+        }
+        backdropView.setVideoBackgroundActive(false);
+        backdropView.setCustomBackground(null);
+    }
+
+    private File findAutoBackgroundImage() {
+        if (!ProjectStorage.hasAllFilesAccess(this)) return null;
+        String[] exts = new String[] {".jpg", ".jpeg", ".png", ".webp"};
+        for (String ext : exts) {
+            File f = new File(ProjectStorage.COLLECTION_ROOT_DIR, "background" + ext);
+            if (f.isFile() && f.canRead()) return f;
+        }
+        return null;
+    }
+
+    private Bitmap decodeScaledBitmap(String path, int reqW, int reqH) {
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, opts);
+            int sample = 1;
+            while (opts.outWidth / sample > reqW * 2 || opts.outHeight / sample > reqH * 2) {
+                sample *= 2;
+            }
+            opts.inJustDecodeBounds = false;
+            opts.inSampleSize = sample;
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            return BitmapFactory.decodeFile(path, opts);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private void startVideoPlayback(String path) {
+        releaseVideoBackground();
+        if (bgVideoSurface == null || !bgVideoSurface.isValid()) return;
+        try {
+            MediaPlayer mp = new MediaPlayer();
+            mp.setDataSource(path);
+            mp.setSurface(bgVideoSurface);
+            mp.setLooping(true);
+            mp.setVolume(0f, 0f);
+            mp.setOnVideoSizeChangedListener((p, vw, vh) -> updateVideoCenterCrop());
+            mp.setOnPreparedListener(p -> {
+                updateVideoCenterCrop();
+                p.start();
+            });
+            mp.setOnErrorListener((p, what, extra) -> {
+                runOnUiThread(this::clearCustomBackground);
+                return true;
+            });
+            mp.prepareAsync();
+            bgPlayer = mp;
+        } catch (Throwable t) {
+            releaseVideoBackground();
+        }
+    }
+
+    private void updateVideoCenterCrop() {
+        if (bgPlayer == null || videoBgView == null) return;
+        int vw = bgPlayer.getVideoWidth();
+        int vh = bgPlayer.getVideoHeight();
+        int sw = videoBgView.getWidth();
+        int sh = videoBgView.getHeight();
+        if (vw <= 0 || vh <= 0 || sw <= 0 || sh <= 0) return;
+        float videoAspect = (float) vw / vh;
+        float viewAspect = (float) sw / sh;
+        float scaleX = 1f, scaleY = 1f;
+        if (videoAspect > viewAspect) {
+            scaleX = videoAspect / viewAspect;
+        } else {
+            scaleY = viewAspect / videoAspect;
+        }
+        Matrix m = new Matrix();
+        m.setScale(scaleX, scaleY, sw * 0.5f, sh * 0.5f);
+        videoBgView.setTransform(m);
+    }
+
+    private void releaseVideoBackground() {
+        if (bgPlayer != null) {
+            try { bgPlayer.stop(); } catch (Throwable ignored) {}
+            try { bgPlayer.release(); } catch (Throwable ignored) {}
+            bgPlayer = null;
+        }
     }
 
     private void showStorageInfoDialog() {

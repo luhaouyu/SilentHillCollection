@@ -45,8 +45,25 @@ X86_FUNC(sub_001849A0) {
 // -----------------------------------------------------------------------------
 // 2. Extra XDK 5849 DSound buffer methods (avoid guest CMcpxVoiceClient* null derefs)
 // -----------------------------------------------------------------------------
-X86_FUNC(sub_001B1DDF) { ctx.eax = 0; ctx.esp += 4 + 8; }   // IDirectSoundBuffer_Pause(this, dwPause)
-X86_FUNC(sub_001B28DF) { ctx.eax = 0; ctx.esp += 4 + 12; }  // IDirectSoundBuffer_SetRolloffFactor
+namespace dsound {
+void PauseBuffer(uint32_t obj, uint32_t pause_flag);
+void SetBufferRolloff(uint32_t obj, float rolloff);
+}
+X86_FUNC(sub_001B1DDF) {
+    uint32_t sp = ctx.esp;
+    dsound::PauseBuffer(R32(sp + 4), R32(sp + 8));
+    ctx.eax = 0;
+    ctx.esp = sp + 4 + 8;
+}
+X86_FUNC(sub_001B28DF) {
+    uint32_t sp = ctx.esp;
+    uint32_t raw = R32(sp + 8);
+    float f = 1.0f;
+    std::memcpy(&f, &raw, 4);
+    dsound::SetBufferRolloff(R32(sp + 4), f);
+    ctx.eax = 0;
+    ctx.esp = sp + 4 + 12;
+}
 X86_FUNC(sub_001B2903) { ctx.eax = 0; ctx.esp += 4 + 12; }  // IDirectSoundBuffer_SetDopplerFactor
 
 // -----------------------------------------------------------------------------

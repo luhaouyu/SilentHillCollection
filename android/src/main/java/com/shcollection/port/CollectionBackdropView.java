@@ -64,6 +64,8 @@ public final class CollectionBackdropView extends View {
 
     private Bitmap currentArt;
     private Bitmap previousArt;
+    private Bitmap customBg;
+    private boolean videoBgActive = false;
     private float artBlend = 1.0f;
 
     private int curAccent = 0xFF284B4E;
@@ -174,6 +176,18 @@ public final class CollectionBackdropView extends View {
         invalidate();
     }
 
+    public void setCustomBackground(Bitmap bmp) {
+        this.customBg = bmp;
+        this.videoBgActive = false;
+        invalidate();
+    }
+
+    public void setVideoBackgroundActive(boolean active) {
+        this.videoBgActive = active;
+        if (active) this.customBg = null;
+        invalidate();
+    }
+
     public void startAnimation() {
         if (running) return;
         running = true;
@@ -241,21 +255,27 @@ public final class CollectionBackdropView extends View {
         lastFrameMs = now;
         step(dt);
 
-        // 1. Obsidian base
-        canvas.drawColor(0xFF06070A);
-
-        // 2. Darkened Ken-Burns full-screen game key art crossfade
-        float zoom = 1.05f + 0.035f * (float) Math.sin(elapsedSec * 0.25f);
-        float panX = w * 0.018f * (float) Math.cos(elapsedSec * 0.19f);
-        if (previousArt != null && artBlend < 1.0f) {
-            drawCoverArt(canvas, previousArt, w, h, zoom, panX, Math.round(92 * (1f - artBlend)));
+        // 1. Background layer (looping custom MP4 video, custom user wallpaper, or default game key-art)
+        if (!videoBgActive) {
+            canvas.drawColor(0xFF06070A);
+            float zoom = 1.05f + 0.035f * (float) Math.sin(elapsedSec * 0.25f);
+            float panX = w * 0.018f * (float) Math.cos(elapsedSec * 0.19f);
+            if (customBg != null && !customBg.isRecycled()) {
+                drawCoverArt(canvas, customBg, w, h, 1.02f + 0.015f * (float) Math.sin(elapsedSec * 0.20f),
+                        panX * 0.45f, 220);
+            } else {
+                if (previousArt != null && artBlend < 1.0f) {
+                    drawCoverArt(canvas, previousArt, w, h, zoom, panX, Math.round(92 * (1f - artBlend)));
+                }
+                if (currentArt != null) {
+                    drawCoverArt(canvas, currentArt, w, h, zoom, panX, Math.round(96 * artBlend));
+                }
+            }
         }
-        if (currentArt != null) {
-            drawCoverArt(canvas, currentArt, w, h, zoom, panX, Math.round(96 * artBlend));
-        }
 
-        // 3. Dynamic atmospheric accent mist glow behind carousel center
-        int glowCenter = (curAccent & 0x00FFFFFF) | 0x58000000;
+        // 3. Dynamic atmospheric accent mist glow behind carousel center (subtler over custom BG/video)
+        int glowAlpha = (videoBgActive || customBg != null) ? 0x28000000 : 0x58000000;
+        int glowCenter = (curAccent & 0x00FFFFFF) | glowAlpha;
         int glowEdge = (curAccent & 0x00FFFFFF);
         overlayPaint.setShader(new RadialGradient(
                 w * 0.50f, h * 0.44f, w * 0.52f,

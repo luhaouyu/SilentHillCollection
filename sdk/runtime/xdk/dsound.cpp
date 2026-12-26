@@ -114,6 +114,7 @@ struct Voice {
     bool is3d = false;
     uint32_t mode = 0;  // DS3DMODE: 1 head relative, 2 disabled
     float p[3] = {}, min_dist = 1, max_dist = 1e9f;
+    float rolloff = -1.0f;  // per-buffer override if >= 0, else global g_rolloff
     // ADPCM block cache
     int64_t block = -1;
     int16_t decoded[65 * 8];
@@ -126,6 +127,7 @@ struct Done {
 std::recursive_mutex g_lock;
 std::map<uint32_t, Voice> g_voices;
 float g_listener[3] = {}, g_front[3] = {0, 0, 1}, g_top[3] = {0, 1, 0};
+float g_rolloff = 1.0f;
 // Completed packets' callbacks, run as the XDK runs them: in DirectSoundDoWork on the title's thread, so they never
 // overlap the title's own stream code. A stream flushed or released runs its own at once, before it is gone.
 std::deque<Done> g_done;
@@ -243,8 +245,12 @@ void Levels(Voice& v, float g[2][2]) {
     for (int i = 0; i < 3 && !rel; i++) d[i] -= g_listener[i];
     float dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     float att = 1;
-    if (dist > v.min_dist && v.curve.empty()) {
-        att = v.min_dist / std::min(dist, v.max_dist);
+    float rolloff = (v.rolloff >= 0.0f) ? v.rolloff : g_rolloff;
+    if (rolloff <= 1e-4f) {
+        att = 1.0f;
+    } else if (dist > v.min_dist && v.curve.empty()) {
+        float dc = std::min(dist, v.max_dist);
+        att = v.min_dist / (v.min_dist + rolloff * (dc - v.min_dist));
     } else if (dist > v.min_dist && v.max_dist > v.min_dist) {
         // points spread evenly from min to max distance, 1.0 at min
         float at = (std::min(dist, v.max_dist) - v.min_dist) / (v.max_dist - v.min_dist) * v.curve.size();
@@ -378,7 +384,8 @@ void ReadFormat(Voice& v, uint32_t wfx) {
     if (v.tag != 1 && v.tag != 0x69) LOG_FIRST(8, "dsound: format tag %X not supported", v.tag);
 }
 
-// DSMIXBINS: the voice's bins and their volumes
+// DSMIXBINS: the voice's bins (Xbox DirectSound ignores lVolume in SetMixBins & DSBUFFERDESC.lpMixBins;
+// mixbin volumes default to 0 mB unity until explicitly changed by SetMixBinVolumes).
 void SetBins(Voice& v, uint32_t mixbins) {
     v.nbins = 0;  // none listed: front left and right
     // XDK 3936 DSBUFFERDESC+0x10 is a bitmask (dwMixBinMask), not a DSMIXBINS* pointer
@@ -387,7 +394,7 @@ void SetBins(Voice& v, uint32_t mixbins) {
     if (!pairs || !mem::IsCommitted(pairs + n * 8u)) return;
     for (uint32_t i = 0; i < n; i++) {
         v.bin[i] = R32(pairs + i * 8) & 31;
-        v.bin_mb[v.bin[i]] = int32_t(R32(pairs + i * 8 + 4));
+        v.bin_mb[v.bin[i]] = 0;
     }
     v.nbins = uint8_t(n);
 }
@@ -507,7 +514,11 @@ HLE_STDCALL(IDirectSound_EnableHeadphones, 2) { return 0; }
 HLE_STDCALL(IDirectSound_SetMixBinHeadroom, 3) { return 0; }
 HLE_STDCALL(IDirectSound_CommitDeferredSettings, 1) { return 0; }
 HLE_STDCALL(IDirectSound_SetDopplerFactor, 3) { return 0; }
-HLE_STDCALL(IDirectSound_SetRolloffFactor, 3) { return 0; }
+HLE_STDCALL(IDirectSound_SetRolloffFactor, 3) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    g_rolloff = std::max(0.0f, F32(a[1]));
+    return 0;
+}
 HLE_STDCALL(IDirectSound_SetDistanceFactor, 3) { return 0; }
 HLE_STDCALL(IDirectSound_SetVelocity, 5) { return 0; }
 HLE_STDCALL(IDirectSound_SetI3DL2Listener, 3) { return 0; }
@@ -624,7 +635,14 @@ BUFFER(Release, 1) {
 }
 BUFFER(Unlock, 5) { return 0; }
 BUFFER(SetBufferData, 3) {
-    if (a[1] == v.data && a[2] == v.bytes) return 0;
+    if (a[1] == v.data && a[2] == v.bytes) {
+        // Guest may overwrite wavebank RAM at the same pointer or replay after a shorter SetPlayRegion
+        v.play_start = v.loop_start = 0;
+        v.play_len = v.loop_len = a[2];
+        v.pos = 0;
+        v.block = -1;
+        return 0;
+    }
     // the library frees its own memory, and makes it again for a size with no data
     if (v.owned && v.owned != a[1]) {
         mem::FreeContiguous(v.owned);
@@ -640,18 +658,30 @@ BUFFER(SetBufferData, 3) {
 }
 BUFFER(Play, 4) {
     v.playing = true;
+    v.paused = false;
     v.looping = a[3] & 1;
     if (a[3] & 2) v.pos = 0;
     v.sync = a[3] & 4;
+    v.block = -1;
+    float g[2][2];
+    Levels(v, g);
+    LOG_FIRST(24, "dsound: Play buf=%08X tag=%X rate=%u ch=%u len=%u flags=%X vol=%.2f 3d=%d mode=%u min=%.1f max=%.1f ro=%.2f bins=%u g=(%.2f,%.2f)",
+              v.obj, v.tag, v.freq ? v.freq : v.rate, v.channels, v.play_len, a[3], v.volume,
+              int(v.is3d), v.mode, v.min_dist, v.max_dist, v.rolloff >= 0 ? v.rolloff : g_rolloff,
+              v.nbins, g[0][0], g[0][1]);
     return 0;
 }
 BUFFER(Stop, 1) {
     v.playing = false;
+    v.pos = 0;
+    v.block = -1;
     return 0;
 }
 // (this, time low, time high, flags): stops now, the release envelope is not reproduced
 BUFFER(StopEx, 4) {
     v.playing = false;
+    v.pos = 0;
+    v.block = -1;
     return 0;
 }
 // (this, start, length) in bytes, 0 length plays to the end. The loop becomes the whole region.
@@ -911,3 +941,19 @@ STREAM(SetPosition, 5) {
 }
 STREAM(SetVelocity, 5) { return 0; }
 STREAM(SetI3DL2Source, 3) { return 0; }
+
+namespace dsound {
+void PauseBuffer(uint32_t obj, uint32_t pause_flag) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (Voice* v = Find(obj)) {
+        v->paused = (pause_flag == 1);
+        v->sync = (pause_flag == 2);
+    }
+}
+void SetBufferRolloff(uint32_t obj, float rolloff) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (Voice* v = Find(obj)) {
+        v->rolloff = std::max(0.0f, rolloff);
+    }
+}
+}  // namespace dsound

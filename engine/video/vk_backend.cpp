@@ -736,7 +736,6 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
     const int aspect_mode = br::config::Current().aspect_mode;
     bool wide = aspect_mode != 0 && aspect > 1.38f;
     if (!wide || w != frame_w || h != frame_h || !(a.regs & 1)) return 1.0f;
-    if (stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3]) return 1.0f;
     bool tex_used = ShaderSamplesTexture(s, stages);
     const uint32_t vs_insns = (prog && s.vs) ? uint32_t(s.vs->program.size() / 4) : 0;
     const bool blend_on = s.simple[kMBlendEnable >> 2] != 0;
@@ -748,6 +747,13 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
                                 std::fabs(P[0]) > 1e-6f && std::fabs(P[5]) > 1e-6f;
     // Strictly 2D screen-space pipeline (XYZRHW, tiny <=8-insn NV2A 2D shader with no 3D matrix, or fixed ortho)
     const bool is_2d_pipe = a.pretransformed || (prog && vs_insns > 0 && vs_insns <= 8) || is_fixed_ortho;
+    // Strictly non-perspective 2D pass (no 1/w perspective divide, depth test off) for multi-draw overlay tracking
+    const bool is_pure_screen_2d = (s.rs[kRsZEnable] == 0) &&
+                                   (a.pretransformed || is_fixed_ortho || (prog && vs_insns > 0 && vs_insns <= 5));
+    // Only full-screen 2D/post-process RT passes (dream blur, bloom, DOF, feedback) keep 1.0!
+    // 3D depth-tested world objects sampling an RT (e.g. SH4 dynamic drop shadows & portal holes) MUST keep 4:3/aspect
+    // so they stay pinned to 3D world geometry instead of floating/sliding horizontally when the camera moves!
+    if ((stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3]) && (z_off || is_2d_pipe)) return 1.0f;
 
     // Scan up to 4096 vertices (stride-sampled to <=128 checks) for 2D/low-Z overlays, or <=256 for general shaders.
     if (!prog || is_2d_pipe || z_off || a.vertex_count <= 256) {
@@ -871,8 +877,9 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
                 if (blend_on && cinema_y && (low_z || full_y)) return 1.0f;
                 if (full_y && (is_tiny_solid_or_noise || aspect_mode == 2)) return 1.0f;
             }
-            // Multi-draw tiled/stripped 2D screen-space blended overlay tracker (PS2->Xbox film grain / noise grids)
-            if (is_2d_pipe && (blend_on || !tex_used)) {
+            // Multi-draw tiled/stripped 2D screen-space blended overlay tracker (strictly depth-off pure 2D only,
+            // never 3D perspective billboards/shadows/holes that do 1/w division in 7/8-insn shaders!)
+            if (is_pure_screen_2d && (blend_on || !tex_used)) {
                 uint32_t tex0_data = s.textures[0] ? mem::VirtualFromPhysical(kernel::R32(s.textures[0] + 4)) : 0u;
                 uint64_t okey = (uint64_t(tex0_data) << 32) ^ (uint64_t(stages.tex_w[0]) << 16) ^
                                 uint64_t(stages.tex_h[0]) ^ (prog && s.vs ? s.vs->hash : (is_fixed_ortho ? 0x101u : 0x202u));

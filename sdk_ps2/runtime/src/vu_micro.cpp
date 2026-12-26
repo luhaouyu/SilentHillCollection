@@ -1893,7 +1893,8 @@ void run_chain(std::uint32_t pc) {
         pc = static_cast<std::uint32_t>(g_chained);
         g_chained = -1;
         if (g_vu1_entry.cycle >= 0x40000000u && !g_vu1_entry.packet.active()) [[unlikely]] g_vu1_entry.cycle = kStartCycle;
-        if (((g_vu1_entry.pending != nullptr) | ((g_vu1_entry.q_wait | g_vu1_entry.p_wait) != 0)) && packet_waits(pc & 16383u, g_vu1_entry)) {
+        static const bool fast_chain = std::getenv("PS2_VU_FAST_CHAIN") != nullptr && std::strcmp(std::getenv("PS2_VU_FAST_CHAIN"), "0") != 0;
+        if (!fast_chain && ((g_vu1_entry.pending != nullptr) | ((g_vu1_entry.q_wait | g_vu1_entry.p_wait) != 0)) && packet_waits(pc & 16383u, g_vu1_entry)) {
             g_trace_vu1_pc = pc;
             g_interpreted_calls.fetch_add(1, std::memory_order_relaxed);
             g_wait_calls.fetch_add(1, std::memory_order_relaxed);
@@ -1903,6 +1904,10 @@ void run_chain(std::uint32_t pc) {
             pc = static_cast<std::uint32_t>(g_chained);
             g_chained = -1;
             continue;
+        }
+        if (fast_chain && g_vu1_entry.packet.active()) {
+            // Flush in-flight XGKICK packet before chaining into next compiled ARM64 VU1 block
+            if (const auto count = g_vu1_entry.packet.progress(g_vu1_entry.cycle + 32u)) kick(g_vu1_entry.packet, count);
         }
     }
     g_chaining = false;

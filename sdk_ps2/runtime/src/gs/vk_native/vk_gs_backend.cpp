@@ -1717,9 +1717,9 @@ bool cb_picture(std::vector<std::uint32_t>& rgba, std::uint32_t& width, std::uin
     return true;
 }
 
-bool cb_set_window(int /*kind*/, void* /*display*/, std::uint64_t window, void* /*surface*/,
+bool cb_set_window(int /*kind*/, void* /*display*/, std::uint64_t window, void* surface,
                    std::uint32_t width, std::uint32_t height) {
-    eng().win_native = reinterpret_cast<void*>(static_cast<std::uintptr_t>(window));
+    eng().win_native = surface ? surface : reinterpret_cast<void*>(static_cast<std::uintptr_t>(window));
     eng().win_w = std::max(1u, width);
     eng().win_h = std::max(1u, height);
     return eng().win_native != nullptr;

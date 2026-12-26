@@ -186,6 +186,10 @@ void InitLogFile(const std::string& project_dir) {
     std::error_code ec;
     std::filesystem::create_directories(project_dir, ec);
     g_log_path = project_dir + "/silenthill3.log";
+    const std::string prev_log_path = project_dir + "/silenthill3_prev.log";
+    if (std::filesystem::exists(g_log_path, ec)) {
+        std::filesystem::copy_file(g_log_path, prev_log_path, std::filesystem::copy_options::overwrite_existing, ec);
+    }
     g_log_fp = fopen(g_log_path.c_str(), "w");
     if (g_log_fp) {
         g_log_raw_fd = fileno(g_log_fp);
@@ -637,6 +641,7 @@ int SDL_main(int, char**) {
     std::filesystem::create_directories(vu_dump_dir, ec);
     setenv("PS2_SCALE", init_scale_pct >= 150 ? "2" : "1", 1);
     setenv("PS2_VU_LIVE", "0", 1);
+    setenv("PS2_VU_FAST_CHAIN", "1", 1);  // Stay in compiled ARM64 VU1 across JR/JALR chains (avoid wait-fallback interpreter trap)
     setenv("PS2_VU_RECORD", vu_dump_dir.c_str(), 1);
     setenv("PS2_IOP_LIVE", "0", 1);
     setenv("PS2_EE_LIVE", "0", 1);
@@ -696,7 +701,8 @@ int SDL_main(int, char**) {
     LOGI("ps2::attach_window => %s (backend_on=%d)", attached ? "OK" : "FALSE", ps2::gs::backend_on() ? 1 : 0);
     if (!attached) {
         SetBootStage(0, "Vulkan GS init failed (check silenthill3.log)");
-        LOGE("Vulkan pcsx2-gs failed to open on ANativeWindow; aborting cleanly (check stderr lines above)");
+        LOGE("Vulkan GS (%s) failed to open on ANativeWindow; aborting cleanly (check stderr lines above)",
+             use_vk_native ? "vk_native" : "pcsx2-gs");
         SDL_DestroyWindow(win);
         SDL_Quit();
         return 1;

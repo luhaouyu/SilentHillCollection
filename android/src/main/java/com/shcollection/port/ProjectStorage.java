@@ -1,8 +1,10 @@
 package com.shcollection.port;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -34,6 +36,8 @@ public final class ProjectStorage {
     public static final String LEGACY_SH2_DIR = "/storage/emulated/0/SilentHill2";
     public static final String LEGACY_SH4_DIR = "/storage/emulated/0/SilentHill4";
 
+    public static final int REQ_STORAGE_PERM = 7701;
+
     private static final String PREFS = "shcollection_storage";
     private static volatile String activeGameId = GAME_SH2;
 
@@ -49,28 +53,46 @@ public final class ProjectStorage {
         return activeGameId;
     }
 
+    public static boolean hasAllFilesAccess(Context ctx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Environment.isExternalStorageManager();
+        }
+        if (ctx == null) return false;
+        return ctx.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+                && ctx.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
     public static boolean hasAllFilesAccess() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             return Environment.isExternalStorageManager();
         }
-        return true;
+        File root = new File(COLLECTION_ROOT_DIR);
+        return root.exists() && root.canWrite();
     }
 
     public static void requestAllFilesAccess(Activity act) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-            try {
-                Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                        Uri.parse("package:" + act.getPackageName()));
-                act.startActivity(i);
-            } catch (Exception e) {
-                act.startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+        if (act == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (!Environment.isExternalStorageManager()) {
+                try {
+                    Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:" + act.getPackageName()));
+                    act.startActivity(i);
+                } catch (Exception e) {
+                    act.startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                }
             }
+        } else {
+            act.requestPermissions(new String[] {
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+            }, REQ_STORAGE_PERM);
         }
     }
 
     public static File collectionRootDir(Context ctx) {
         File primary = new File(COLLECTION_ROOT_DIR);
-        if (hasAllFilesAccess()) {
+        if (hasAllFilesAccess(ctx)) {
             if (!primary.exists()) primary.mkdirs();
             if (primary.exists() && primary.canWrite()) return primary;
         }
@@ -81,7 +103,7 @@ public final class ProjectStorage {
     }
 
     public static File projectDirForGame(Context ctx, String gameId) {
-        if (hasAllFilesAccess()) {
+        if (hasAllFilesAccess(ctx)) {
             // Preserve existing Silent Hill 2 saves & configs in /storage/emulated/0/SilentHill2 if present
             if (GAME_SH2.equals(gameId)) {
                 File legacySh2 = new File(LEGACY_SH2_DIR);
@@ -144,7 +166,7 @@ public final class ProjectStorage {
     }
 
     public static File findIsoForGame(Context ctx, String gameId) {
-        if (!hasAllFilesAccess()) return null;
+        if (!hasAllFilesAccess(ctx)) return null;
         if (GAME_SH3.equals(gameId)) return null;
 
         List<File> dirs = new ArrayList<>();

@@ -17,6 +17,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -101,8 +102,30 @@ public final class LauncherActivity extends Activity {
         refreshIsoStatuses();
         selectGame(selectedIndex, false);
 
-        if (!ProjectStorage.hasAllFilesAccess()) {
+        if (!ProjectStorage.hasAllFilesAccess(this)) {
             showStoragePermissionDialog();
+        } else {
+            ProjectStorage.collectionRootDir(this);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == ProjectStorage.REQ_STORAGE_PERM && ProjectStorage.hasAllFilesAccess(this)) {
+            waitingForStorage = false;
+            if (permissionDialog != null && permissionDialog.isShowing()) {
+                permissionDialog.dismiss();
+            }
+            ProjectStorage.collectionRootDir(this);
+            loadPosterAssets();
+            for (int i = 0; i < games.length; i++) {
+                cards[i].configure(games[i].posterBitmap, games[i].numeral, games[i].accentColor,
+                        games[i].playable ? ReflectedPosterCard.STATUS_NO_ISO : ReflectedPosterCard.STATUS_COMING_SOON);
+            }
+            backdropView.setTheme(games[selectedIndex].posterBitmap, games[selectedIndex].mistColor);
+            refreshIsoStatuses();
+            updateBottomDock();
         }
     }
 
@@ -117,11 +140,12 @@ public final class LauncherActivity extends Activity {
         super.onResume();
         hideSystemBars();
         if (backdropView != null) backdropView.startAnimation();
-        if (waitingForStorage && ProjectStorage.hasAllFilesAccess()) {
+        if (waitingForStorage && ProjectStorage.hasAllFilesAccess(this)) {
             waitingForStorage = false;
             if (permissionDialog != null && permissionDialog.isShowing()) {
                 permissionDialog.dismiss();
             }
+            ProjectStorage.collectionRootDir(this);
             loadPosterAssets();
             for (int i = 0; i < games.length; i++) {
                 cards[i].configure(games[i].posterBitmap, games[i].numeral, games[i].accentColor,
@@ -142,6 +166,14 @@ public final class LauncherActivity extends Activity {
     private void hideSystemBars() {
         try {
             if (getWindow() == null) return;
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                getWindow().setAttributes(lp);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                getWindow().setAttributes(lp);
+            }
             View decor = getWindow().getDecorView();
             if (decor == null) return;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -154,6 +186,9 @@ public final class LauncherActivity extends Activity {
             } else {
                 decor.setSystemUiVisibility(
                         View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                                 | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
             }
         } catch (Throwable ignored) {
@@ -178,7 +213,7 @@ public final class LauncherActivity extends Activity {
 
     /** Loads custom banner images directly from /storage/emulated/0/SilentHillCColletion/ or /SilentHillCollection/ if present. */
     private Bitmap tryLoadUserBanner(String gameId, BitmapFactory.Options opts) {
-        if (!ProjectStorage.hasAllFilesAccess()) return null;
+        if (!ProjectStorage.hasAllFilesAccess(this)) return null;
         String[] dirs = new String[] {
                 ProjectStorage.LEGACY_COLLECTION_DIR,
                 ProjectStorage.COLLECTION_ROOT_DIR,
@@ -479,7 +514,7 @@ public final class LauncherActivity extends Activity {
                     .show();
             return;
         }
-        if (!ProjectStorage.hasAllFilesAccess()) {
+        if (!ProjectStorage.hasAllFilesAccess(this)) {
             showStoragePermissionDialog();
             return;
         }

@@ -15,6 +15,9 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -91,7 +94,7 @@ public abstract class GameActivity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         ProjectStorage.setActiveGame(getGameId());
         installJavaCrashLogger();
-        boolean hasStorageAccess = ProjectStorage.hasAllFilesAccess();
+        boolean hasStorageAccess = ProjectStorage.hasAllFilesAccess(this);
         if (hasStorageAccess) {
             ProjectStorage.ensureSubfolders(this);
         }
@@ -116,6 +119,7 @@ public abstract class GameActivity extends SDLActivity {
         }
 
         buildOverlays();
+        hideSystemBars();
         wireNativeCallbacks();
         applyDisplayRefreshRate(settings.fpsLimit);
         startHudUpdater();
@@ -128,28 +132,79 @@ public abstract class GameActivity extends SDLActivity {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemBars();
+    }
+
+    private void hideSystemBars() {
+        try {
+            if (getWindow() == null) return;
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                getWindow().setAttributes(lp);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                getWindow().setAttributes(lp);
+            }
+            View decor = getWindow().getDecorView();
+            if (decor == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                getWindow().setDecorFitsSystemWindows(false);
+                WindowInsetsController ctrl = getWindow().getInsetsController();
+                if (ctrl != null) {
+                    ctrl.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    ctrl.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            } else {
+                decor.setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == ProjectStorage.REQ_STORAGE_PERM && ProjectStorage.hasAllFilesAccess(this)) {
+            onStorageGranted();
+        }
+    }
+
+    private void onStorageGranted() {
+        waitingForStoragePermission = false;
+        if (permissionDialog != null && permissionDialog.isShowing()) {
+            permissionDialog.dismiss();
+        }
+        ProjectStorage.ensureSubfolders(this);
+        File autoIso = ProjectStorage.findIsoForGame(this, getGameId());
+        String isoPath = autoIso != null ? autoIso.getAbsolutePath() : "";
+        try {
+            NativeEngine.nativeInitBridge(
+                    ProjectStorage.projectDir(this).getAbsolutePath(),
+                    getFilesDir().getAbsolutePath(),
+                    isoPath);
+            if (settings != null) settings.pushToNative();
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+        if (isoPath.isEmpty()) {
+            uiHandler.post(this::showIsoMissingDialog);
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        hideSystemBars();
         if (settings != null) applyDisplayRefreshRate(settings.fpsLimit);
-        if (waitingForStoragePermission && ProjectStorage.hasAllFilesAccess()) {
-            waitingForStoragePermission = false;
-            if (permissionDialog != null && permissionDialog.isShowing()) {
-                permissionDialog.dismiss();
-            }
-            ProjectStorage.ensureSubfolders(this);
-            File autoIso = ProjectStorage.findIsoForGame(this, getGameId());
-            String isoPath = autoIso != null ? autoIso.getAbsolutePath() : "";
-            try {
-                NativeEngine.nativeInitBridge(
-                        ProjectStorage.projectDir(this).getAbsolutePath(),
-                        getFilesDir().getAbsolutePath(),
-                        isoPath);
-                if (settings != null) settings.pushToNative();
-            } catch (UnsatisfiedLinkError ignored) {
-            }
-            if (isoPath.isEmpty()) {
-                uiHandler.post(this::showIsoMissingDialog);
-            }
+        if (waitingForStoragePermission && ProjectStorage.hasAllFilesAccess(this)) {
+            onStorageGranted();
         }
     }
 

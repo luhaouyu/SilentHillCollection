@@ -22,7 +22,7 @@
         android:requestLegacyExternalStorage="true"
         android:appCategory="game"
         android:isGame="true"
-        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        android:theme="@style/Theme.SHCollection">
 
         <!-- Main Collection Launcher (0 MB native engine overhead) -->
         <activity

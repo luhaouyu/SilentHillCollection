@@ -1441,6 +1441,7 @@ private:
     std::unordered_map<uint64_t, Tex> textures_;
     Image lut_;
     Image dummy_[3];  // 2D, 3D, cube
+    Image upload_tex_[kFrames];  // Reusable per-frame FMV/CPU-surface upload images (eliminates per-frame vkCreateImage stutter)
     VkSampler linear_ = VK_NULL_HANDLE, point_ = VK_NULL_HANDLE;
     VkDescriptorPool ui_pool_ = VK_NULL_HANDLE;
     bool ui_ = false;
@@ -1693,12 +1694,14 @@ bool VulkanBackend::CreateSwapchain() {
             chosen = f;
             break;
         }
-    // the window's own size, landscape; Android's compositor turns the picture with the screen
-    int w, h;
-    br::host::WindowPixels(w, h);
-    if (w <= 0 || h <= 0) {
+    // Use SurfaceFlinger's exact physical currentExtent when available so Android 10-13 cutout/nav-bar
+    // fullscreen resizes match the edge-to-edge SurfaceView pixels with zero right-side black gap.
+    int w = 0, h = 0;
+    if (caps.currentExtent.width != 0xFFFFFFFFu && caps.currentExtent.width > 0 && caps.currentExtent.height > 0) {
         w = int(caps.currentExtent.width);
         h = int(caps.currentExtent.height);
+    } else {
+        br::host::WindowPixels(w, h);
     }
     if (w <= 0 || h <= 0) return false;
     vsync_ = app::Get().vsync;
@@ -1881,6 +1884,11 @@ bool VulkanBackend::CreateFixedImages() {
     // Submit(true) began the next recording; Init begins once more
     vkEndCommandBuffer(Cb());
     vkResetCommandPool(dev_, CurrentFrame().pool, 0);
+    // Pre-warm fullscreen blit pipelines once at startup so the very first FMV cutscene frame has zero
+    // glslang / vkCreateGraphicsPipelines stutter while audio begins playing!
+    FullScreenPipeline(kBlitHlsl, "psmain", kBgra, VK_FORMAT_UNDEFINED, false);
+    FullScreenPipeline(kBlitHlsl, "psmain", kBgra, VK_FORMAT_UNDEFINED, true);
+    FullScreenPipeline(kFastBlitHlsl, "psmain", swap_fmt_, VK_FORMAT_UNDEFINED, false);
     return true;
 }
 
@@ -2851,7 +2859,6 @@ void VulkanBackend::UploadTarget(Target& t, const Surface& s) {
     TextureDesc d;
     if (!DescribeSurface(s, d) && !Describe(s.header, d)) return;
     if (Format(d.format).depth) return;
-    std::vector<uint8_t> px;
     uint32_t pitch;
     // LatchCpuChanges reads raw 32-bit BGRA8 at GuestPitch; only valid for 32-bit color formats (never YUY2/16-bit)
     bool is_bgra32 = (d.format == 0x12 || d.format == 0x1E || d.format == 0x06 || d.format == 0x07);
@@ -2859,18 +2866,35 @@ void VulkanBackend::UploadTarget(Target& t, const Surface& s) {
                 t.read.size() == size_t(t.gw) * t.gh * 4;
     if (over) {
         pitch = t.gw * 4;
-        px = LatchCpuChanges(t);
+        tex_px_ = LatchCpuChanges(t);
     } else {
-        DecodeLevel(d, 0, 0, static_cast<const uint8_t*>(kernel::HostPtr(d.data)), nullptr, px, pitch);
+        DecodeLevel(d, 0, 0, static_cast<const uint8_t*>(kernel::HostPtr(d.data)), nullptr, tex_px_, pitch);
     }
-    Image tex;
-    if (!PixelImage(tex, px, pitch, d.width, d.height)) return;
+    if (d.width == 0 || d.height == 0 || tex_px_.size() < size_t(d.height) * pitch) return;
+    // Reuse a persistent per-frame VkImage so FMV cutscenes never allocate/destroy VkDeviceMemory every frame
+    Image& tex = upload_tex_[frame_ % kFrames];
+    if (!tex.image || tex.w != d.width || tex.h != d.height) {
+        if (tex.image) Retire(tex);
+        if (!CreateImage(tex, kBgra, d.width, d.height, 1, 1, 1,
+                         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                         VK_IMAGE_VIEW_TYPE_2D))
+            return;
+    }
+    Alloc a = Upload(VkDeviceSize(d.width) * d.height * 4, 16);
+    if (!a.cpu) return;
+    if (pitch == d.width * 4 && tex_px_.size() >= size_t(d.width) * d.height * 4) {
+        std::memcpy(a.cpu, tex_px_.data(), size_t(d.width) * d.height * 4);
+    } else {
+        for (uint32_t y = 0; y < d.height; y++)
+            std::memcpy(a.cpu + size_t(y) * d.width * 4, &tex_px_[size_t(y) * pitch], d.width * 4);
+    }
+    Transition(tex, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkBufferImageCopy c{a.off, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {d.width, d.height, 1}};
+    vkCmdCopyBufferToImage(Cb(), a.buf, tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+    Transition(tex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     float uv[4] = {0, 0, 1, 1};
     VkRect2D dst_rect = {{0, 0}, {t.w, t.h}};
-    // Full-frame CPU uploads (WMV/XMV/Sofdec FMV overlays & transition fades) fill the active viewport cleanly
-    // in 16:9 and Fill modes (4:3 Original is already letterboxed at final presentation).
     Blit(t.img, dst_rect, tex, uv, {.alpha = true, .over = over});
-    Retire(tex);
     t.epoch = DirtyEpoch(t.data);
     t.sig = MemSig(t.data, t.bytes);
 }
@@ -3780,8 +3804,15 @@ bool VulkanBackend::AcquireImage(uint32_t& index) {
         if (!CreateSurface()) return false;
         swap_stale_ = true;
     }
-    int w, h;
-    br::host::WindowPixels(w, h);
+    VkSurfaceCapabilitiesKHR caps{};
+    int w = 0, h = 0;
+    if (surface_ && vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd_, surface_, &caps) == VK_SUCCESS &&
+        caps.currentExtent.width != 0xFFFFFFFFu && caps.currentExtent.width > 0 && caps.currentExtent.height > 0) {
+        w = int(caps.currentExtent.width);
+        h = int(caps.currentExtent.height);
+    } else {
+        br::host::WindowPixels(w, h);
+    }
     if (!swap_ || swap_stale_ || uint32_t(w) != swap_extent_.width || uint32_t(h) != swap_extent_.height ||
         app::Get().vsync != vsync_) {
         if (!CreateSwapchain()) return false;

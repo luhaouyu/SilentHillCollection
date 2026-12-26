@@ -749,17 +749,28 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
     const bool is_fixed_ortho = !prog && !a.pretransformed &&
                                 std::fabs(P[15] - 1.0f) < 1e-3f && std::fabs(P[11]) < 1e-3f &&
                                 std::fabs(P[0]) > 1e-6f && std::fabs(P[5]) > 1e-6f;
-    // Strictly 2D screen-space pipeline (XYZRHW, tiny <=8-insn NV2A 2D shader with no 3D matrix, or fixed ortho)
-    const bool is_2d_pipe = a.pretransformed || (prog && vs_insns > 0 && vs_insns <= 8) || is_fixed_ortho;
+    // Strictly 2D screen-space pipeline: XYZRHW, fixed-function ortho, OR depth-off <=8-insn NV2A shader.
+    // NEVER classify a depth-tested (!z_off) 6-8 insn NV2A shader as 2D — a 3D perspective WVP shader
+    // (4x DP4 + RCP + MAD + MOV) is only 7-8 instructions on Xbox and MUST keep 4:3/aspect so 3D decals/shadows never float!
+    const bool is_2d_pipe = a.pretransformed || is_fixed_ortho || (z_off && prog && vs_insns > 0 && vs_insns <= 8);
     // Strictly non-perspective 2D pass (depth test off) for multi-draw tiled overlay tracking
     const bool is_pure_screen_2d = z_off && is_2d_pipe;
     // Only full-screen 2D/post-process RT passes (dream blur, bloom, film grain, DOF, feedback) keep 1.0!
-    // 3D depth-tested world objects sampling an RT (e.g. SH4 dynamic drop shadows & portal holes) fall through to
-    // the vertex scan below: if they span the screen (fullscreen post-process) -> 1.0; if localized 3D -> 4:3/aspect!
+    // 3D depth-tested world objects sampling an RT (e.g. SH4 dynamic drop shadows & portal holes) MUST keep 4:3/aspect
+    // so they stay pinned to 3D world geometry instead of floating/sliding horizontally when the camera moves!
     if (any_rt && (z_off || is_2d_pipe)) return 1.0f;
 
-    // Scan up to 4096 vertices (stride-sampled to <=128 checks) for 2D/low-Z/RT overlays, or <=256 for general shaders.
-    if (any_rt || !prog || is_2d_pipe || z_off || a.vertex_count <= 256) {
+    // Scan vertices for 2D/depth-off overlays (or YUY2 FMV quads) — NEVER flatten depth-tested 3D world meshes!
+    bool has_fmv_tex = false;
+    for (int ti = 0; ti < 4; ++ti) {
+        if (!s.textures[ti]) continue;
+        TextureDesc td;
+        if (Describe(s.textures[ti], td) && (td.format == 0x24 || td.format == 0x25)) {
+            has_fmv_tex = true;
+            break;
+        }
+    }
+    if (has_fmv_tex || is_2d_pipe || z_off) {
         const VertexElement& e = a.elements[0];
         const VertexBuffer& vb = a.buffers[e.buffer];
         bool is_f32 = e.format == DXGI_FORMAT_R32G32B32A32_FLOAT || e.format == DXGI_FORMAT_R32G32B32_FLOAT ||
@@ -849,30 +860,31 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
             }
             float span_x = (hi - lo) * sx;
             float span_y = (hiy - loy) * sy;
+            bool in_screen_px_x = (lo * sx >= -float(w) * 0.25f) && (hi * sx <= float(w) * 1.25f);
+            bool in_screen_px_y = (loy * sy >= -float(h) * 0.25f) && (hiy * sy <= float(h) * 1.25f);
             bool low_z = z_off || is_2d_pipe;
             bool unit_x = low_z && (hi - lo) >= 0.90f && (hi - lo) <= 1.10f && lo >= -0.55f && hi <= 1.05f;
             bool unit_y = low_z && (hiy - loy) >= 0.90f && (hiy - loy) <= 1.10f && loy >= -0.55f && hiy <= 1.05f;
             bool ndc_x = has_ndc && nlo <= -0.85f && nhi >= 0.85f && (nhi - nlo) <= 2.4f;
             bool ndc_y = has_ndc && nloy <= -0.78f && nhiy >= 0.78f && (nhiy - nloy) <= 2.4f;
             bool ndc_cinema_y = has_ndc && nloy <= -0.54f && nhiy >= 0.54f && (nhiy - nloy) <= 2.4f;
-            bool full_x = clip_scaled_x || unit_x || ndc_x || (span_x >= float(w) * 0.78f) ||
+            bool full_x = clip_scaled_x || unit_x || ndc_x || (in_screen_px_x && span_x >= float(w) * 0.78f) ||
                           (lo <= -0.88f && hi >= 0.88f && (hi - lo) <= 2.2f);
-            bool full_y = clip_scaled_y || unit_y || ndc_y || (span_y >= float(h) * 0.80f) ||
+            bool full_y = clip_scaled_y || unit_y || ndc_y || (in_screen_px_y && span_y >= float(h) * 0.80f) ||
                           (loy <= -0.88f && hiy >= 0.88f && (hiy - loy) <= 2.2f);
             // Cutscene cinema-letterbox overlays span ~60-75% of screen height between the black bars
-            bool cinema_y = full_y || ndc_cinema_y || (span_y >= float(h) * 0.54f) ||
+            bool cinema_y = full_y || ndc_cinema_y || (in_screen_px_y && span_y >= float(h) * 0.54f) ||
                             (loy <= -0.54f && hiy >= 0.54f && (hiy - loy) <= 2.2f);
             if (full_x) {
                 // Solid/gradient full-screen fades, transitions, and cinema letterbox bars
                 if (!tex_used) return 1.0f;
                 // Check all 4 texture stages for YUY2/UYVY FMV cutscenes or small solid/noise fade textures
-                bool is_fmv = false;
+                bool is_fmv = has_fmv_tex;
                 bool is_tiny_solid_or_noise = false;
                 for (int ti = 0; ti < 4; ++ti) {
                     if (!s.textures[ti]) continue;
                     TextureDesc td;
                     if (Describe(s.textures[ti], td)) {
-                        if (td.format == 0x24 || td.format == 0x25) is_fmv = true;
                         if (td.width <= 64 && td.height <= 64) is_tiny_solid_or_noise = true;
                     }
                 }

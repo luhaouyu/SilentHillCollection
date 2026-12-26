@@ -7,11 +7,13 @@
 #include <SDL3/SDL_main.h>
 
 #include <android/log.h>
+#include <dlfcn.h>
 #include <jni.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
+#include <unwind.h>
 
 #include <algorithm>
 #include <atomic>
@@ -77,16 +79,45 @@ void Sh3Log(int prio, const char* fmt, ...) {
 #define LOGW(...) Sh3Log(ANDROID_LOG_WARN, __VA_ARGS__)
 #define LOGE(...) Sh3Log(ANDROID_LOG_ERROR, __VA_ARGS__)
 
+struct BacktraceState {
+    int fd;
+    int depth;
+};
+
+_Unwind_Reason_Code UnwindFrameCb(struct _Unwind_Context* ctx, void* arg) {
+    auto* st = static_cast<BacktraceState*>(arg);
+    if (st->depth >= 24) return _URC_END_OF_STACK;
+    uintptr_t pc = _Unwind_GetIP(ctx);
+    if (!pc) return _URC_NO_REASON;
+    Dl_info dli{};
+    char line[256];
+    int n = 0;
+    if (dladdr(reinterpret_cast<void*>(pc), &dli) && dli.dli_fname) {
+        const char* base = strrchr(dli.dli_fname, '/');
+        base = base ? base + 1 : dli.dli_fname;
+        uintptr_t foff = pc - reinterpret_cast<uintptr_t>(dli.dli_fbase);
+        const char* sym = dli.dli_sname ? dli.dli_sname : "<unknown>";
+        uintptr_t soff = dli.dli_saddr ? (pc - reinterpret_cast<uintptr_t>(dli.dli_saddr)) : 0;
+        n = snprintf(line, sizeof(line), "  #%02d %s+0x%lx (%s+0x%lx)\n",
+                     st->depth, base, static_cast<unsigned long>(foff), sym, static_cast<unsigned long>(soff));
+    } else {
+        n = snprintf(line, sizeof(line), "  #%02d 0x%lx\n", st->depth, static_cast<unsigned long>(pc));
+    }
+    if (n > 0 && st->fd >= 0) (void)write(st->fd, line, size_t(n));
+    ++st->depth;
+    return _URC_NO_REASON;
+}
+
 void CrashSignalHandler(int sig, siginfo_t* info, void*) {
     if (g_log_raw_fd >= 0) {
         char buf[192];
         int n = snprintf(buf, sizeof(buf),
                          "\n!!! FATAL SIGNAL %d (code=%d addr=%p) !!!\n",
                          sig, info ? info->si_code : 0, info ? info->si_addr : nullptr);
-        if (n > 0) {
-            (void)write(g_log_raw_fd, buf, size_t(n));
-            fsync(g_log_raw_fd);
-        }
+        if (n > 0) (void)write(g_log_raw_fd, buf, size_t(n));
+        BacktraceState st{g_log_raw_fd, 0};
+        _Unwind_Backtrace(UnwindFrameCb, &st);
+        fsync(g_log_raw_fd);
     }
     signal(sig, SIG_DFL);
     raise(sig);
@@ -547,7 +578,8 @@ int SDL_main(int, char**) {
     setenv("PS2_GS", "pcsx2", 1);
     setenv("PS2_GS_API", "vulkan", 1);
     setenv("PS2_GS_CACHE", gs_cache.c_str(), 1);
-    setenv("PS2_GS_BLEND", "1", 1);  // Basic blending: fast & clean on Mali-G57 / Adreno mobile Vulkan
+    // Let PCSX2's official SLUS-20622 game-list fix (minimumBlendingLevel=4, deinterlace=9) apply:
+    // Mali-G57 & Adreno support VK_EXT_rasterization_order_attachment_access in hardware!
     setenv("PS2_SCALE", init_scale_pct >= 150 ? "2" : "1", 1);
     setenv("PS2_VU_LIVE", "0", 1);
     setenv("PS2_IOP_LIVE", "0", 1);
@@ -682,6 +714,7 @@ int SDL_main(int, char**) {
     uint64_t prev_frames = 0;
     uint32_t presented_in_window = 0;
     uint64_t total_presented = 0;
+    bool in_background = false;
 
     while (!quitting.load(std::memory_order_acquire) && !emu_done.load(std::memory_order_acquire)) {
         SDL_Event ev;
@@ -689,10 +722,23 @@ int SDL_main(int, char**) {
             if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_TERMINATING) {
                 quitting.store(true, std::memory_order_release);
                 ps2::halt("Android exit");
+            } else if (ev.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+                in_background = true;
+                LOGI("app: entering background (pausing Vulkan present)");
+            } else if (ev.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+                in_background = false;
+                int nw = 0, nh = 0;
+                SDL_GetWindowSizeInPixels(win, &nw, &nh);
+                if (nw > 0 && nh > 0) {
+                    win_w = nw;
+                    win_h = nh;
+                    ps2::resize_window(uint32_t(nw), uint32_t(nh));
+                }
+                LOGI("app: resumed foreground (%dx%d)", win_w, win_h);
             } else if (ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || ev.type == SDL_EVENT_WINDOW_RESIZED) {
                 int nw = 0, nh = 0;
                 SDL_GetWindowSizeInPixels(win, &nw, &nh);
-                if (nw > 0 && nh > 0 && (nw != win_w || nh != win_h)) {
+                if (!in_background && nw > 0 && nh > 0 && (nw != win_w || nh != win_h)) {
                     win_w = nw;
                     win_h = nh;
                     ps2::resize_window(uint32_t(nw), uint32_t(nh));
@@ -705,6 +751,11 @@ int SDL_main(int, char**) {
                     g_sdl_pad = nullptr;
                 }
             }
+        }
+
+        if (in_background) {
+            SDL_Delay(20);
+            continue;
         }
 
         if (g_cfg_dirty.exchange(false, std::memory_order_acq_rel)) {

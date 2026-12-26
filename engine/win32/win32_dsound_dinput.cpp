@@ -498,8 +498,10 @@ enum DiDevKind : uint32_t {
 struct DiDevice {
     uint32_t id = 0;
     DiDevKind kind = kDiKeyboard;
-    int32_t range_min = -1000;
-    int32_t range_max = 1000;
+    // Windows DirectInput8 default axis range is 0..65535 (center = 0x8000 = 32768).
+    // Silent Hill 3 PC hardcodes `abs(axis - 0x8000)` in sub_0041333C!
+    int32_t range_min = 0;
+    int32_t range_max = 65535;
     uint32_t data_format_size = 256;
     bool acquired = false;
 };
@@ -560,17 +562,22 @@ void FillKeyboardFromPad(uint8_t* keys, const input::Pad& pad) {
 }
 
 int32_t ScaleAxis(int16_t v, int32_t rmin, int32_t rmax, bool invert = false) {
+    // Apply clean deadzone so slight touch-stick noise never drifts menus
+    if (std::abs(int32_t(v)) < 4500) v = 0;
     double norm = double(v) / 32767.0;
     if (invert) norm = -norm;
     norm = std::clamp(norm, -1.0, 1.0);
-    double mid = 0.5 * double(rmin + rmax);
+    // Exact center for [0..65535] is 0x8000 (32768) when v == 0
+    if (v == 0) return (rmin == 0 && rmax == 65535) ? 0x8000 : ((rmin + rmax) / 2);
+    double mid = (rmin == 0 && rmax == 65535) ? 32768.0 : 0.5 * double(rmin + rmax);
     double half = 0.5 * double(rmax - rmin);
-    return int32_t(std::lround(mid + norm * half));
+    return std::clamp(int32_t(std::lround(mid + norm * half)), rmin, rmax);
 }
 
 void FillJoyStateFromPad(uint8_t* dst, uint32_t cb, const input::Pad& pad, const DiDevice& dev) {
     std::memset(dst, 0, cb);
     if (cb < 80) return;
+    int32_t center = (dev.range_min == 0 && dev.range_max == 65535) ? 0x8000 : ((dev.range_min + dev.range_max) / 2);
     int32_t lx = ScaleAxis(pad.lx, dev.range_min, dev.range_max, false);
     int32_t ly = ScaleAxis(pad.ly, dev.range_min, dev.range_max, true);  // DI Y-down
     int32_t rx = ScaleAxis(pad.rx, dev.range_min, dev.range_max, false);
@@ -579,12 +586,14 @@ void FillJoyStateFromPad(uint8_t* dst, uint32_t cb, const input::Pad& pad, const
     auto w32 = [&](uint32_t off, uint32_t val) {
         if (off + 4 <= cb) std::memcpy(dst + off, &val, 4);
     };
-    w32(0, uint32_t(lx));   // lX
-    w32(4, uint32_t(ly));   // lY
-    w32(8, uint32_t(rx));   // lZ
-    w32(12, 0);             // lRx
-    w32(16, 0);             // lRy
-    w32(20, uint32_t(ry));  // lRz
+    w32(0, uint32_t(lx));      // lX
+    w32(4, uint32_t(ly));      // lY
+    w32(8, uint32_t(rx));      // lZ
+    w32(12, uint32_t(center)); // lRx (MUST be centered 0x8000, not 0!)
+    w32(16, uint32_t(center)); // lRy (MUST be centered 0x8000, not 0!)
+    w32(20, uint32_t(ry));     // lRz
+    w32(24, uint32_t(center)); // rglSlider[0] (centered)
+    w32(28, uint32_t(center)); // rglSlider[1] (centered)
 
     // POV hat (hundredths of a degree, 0xFFFFFFFF = centered)
     uint32_t pov = 0xFFFFFFFFu;

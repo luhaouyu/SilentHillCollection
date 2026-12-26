@@ -327,17 +327,30 @@ void QueueContigFree(uint32_t va) {
 void QueueSysFree(uint32_t va) {
     if (va) g_deferred_sys.emplace_back(g_present_gen + 4u, va);
 }
-void DrainDeferredFrees() {
-    auto drain = [](std::vector<std::pair<uint64_t, uint32_t>>& q, void (*fn)(uint32_t)) {
+void DrainDeferredFrees(bool force_all = false) {
+    auto drain = [&](std::vector<std::pair<uint64_t, uint32_t>>& q, void (*fn)(uint32_t)) {
         size_t w = 0;
         for (size_t i = 0; i < q.size(); ++i) {
-            if (q[i].first <= g_present_gen) fn(q[i].second);
+            if (force_all || q[i].first <= g_present_gen) fn(q[i].second);
             else q[w++] = q[i];
         }
         q.resize(w);
     };
     drain(g_deferred_contig, mem::FreeContiguous);
     drain(g_deferred_sys, mem::FreeSystem);
+}
+
+uint32_t AllocContigSmart(uint32_t bytes, uint32_t align, const char* tag, uint32_t w = 0, uint32_t h = 0) {
+    uint32_t va = mem::AllocContiguous(bytes, 0, 0xFFFFFFFFu, align);
+    if (!va && !g_deferred_contig.empty()) {
+        if (g_backend) g_backend->Flush();
+        DrainDeferredFrees(true);
+        va = mem::AllocContiguous(bytes, 0, 0xFFFFFFFFu, align);
+    }
+    if (bytes >= (4u << 20)) {
+        LOGI("win32/d3d8: large %s alloc %ux%u (%u KB) -> 0x%08X", tag, w, h, bytes >> 10, va);
+    }
+    return va;
 }
 
 std::unordered_map<uint32_t, std::shared_ptr<PcSurface>> g_surfaces;
@@ -406,7 +419,7 @@ std::shared_ptr<PcSurface> CreateSurfaceObj(uint32_t w, uint32_t h, uint32_t pc_
     uint32_t data_va = existing_data_va;
     bool owns_data = false;
     if (!data_va) {
-        data_va = mem::AllocContiguous(std::max(bytes, 256u), 0, 0xFFFFFFFFu, 0x1000u);
+        data_va = AllocContigSmart(std::max(bytes, 256u), 0x1000u, "Surface", w, h);
         if (!data_va) return nullptr;
         std::memset(kernel::HostPtr(data_va), 0, bytes);
         owns_data = true;
@@ -1241,7 +1254,7 @@ WIN32_STDCALL(Dev_CreateTexture, 8) {
         total_bytes = off;
     }
 
-    uint32_t data_va = mem::AllocContiguous(std::max(total_bytes, 256u), 0, 0xFFFFFFFFu, 0x1000u);
+    uint32_t data_va = AllocContigSmart(std::max(total_bytes, 256u), 0x1000u, "Texture", w, h);
     if (!data_va) return D3DERR_OUTOFVIDEOMEMORY;
     std::memset(kernel::HostPtr(data_va), 0, total_bytes);
 

@@ -5,6 +5,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ClipDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.widget.ProgressBar;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -42,6 +46,12 @@ public abstract class GameActivity extends SDLActivity {
     private LiquidGlassPadView padView;
     private ConsoleOverlayMenu overlayMenu;
     private TextView fpsHudPill;
+    private TextView shaderPill;
+    private FrameLayout bootOverlay;
+    private ProgressBar bootProgressBar;
+    private TextView bootStageText;
+    private boolean bootDismissed = false;
+    private int fallbackBootPct = 12;
     private LinearLayout editToolbar;
     private TextView editLabelView;
     private AlertDialog permissionDialog;
@@ -279,6 +289,70 @@ public abstract class GameActivity extends SDLActivity {
         hudLp.topMargin = dp(10);
         addContentView(fpsHudPill, hudLp);
 
+        // Compact non-intrusive shader compile indicator pill during gameplay
+        shaderPill = new TextView(this);
+        shaderPill.setText("Compiling shaders...");
+        shaderPill.setTextSize(10);
+        shaderPill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        shaderPill.setTextColor(0xFFFDE68A);
+        shaderPill.setPadding(dp(10), dp(4), dp(10), dp(4));
+        shaderPill.setBackground(LiquidGlassTheme.makeGlassPanel(dp(12), false));
+        shaderPill.setVisibility(View.GONE);
+        FrameLayout.LayoutParams shLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        shLp.rightMargin = dp(14);
+        shLp.topMargin = dp(10);
+        addContentView(shaderPill, shLp);
+
+        // Atmospheric pre-boot & Vulkan shader compilation progress overlay
+        bootOverlay = new FrameLayout(this);
+        bootOverlay.setBackgroundColor(0xF008090C);
+        LinearLayout bootBox = new LinearLayout(this);
+        bootBox.setOrientation(LinearLayout.VERTICAL);
+        bootBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        bootBox.setPadding(dp(28), dp(22), dp(28), dp(22));
+        bootBox.setBackground(LiquidGlassTheme.makeGlassPanel(dp(16), false));
+
+        TextView bootTitle = new TextView(this);
+        bootTitle.setText(getGameDisplayName().toUpperCase(Locale.US));
+        bootTitle.setTextSize(15);
+        bootTitle.setLetterSpacing(0.12f);
+        bootTitle.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        bootTitle.setTextColor(0xFFF8FAFC);
+        bootBox.addView(bootTitle);
+
+        bootProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bootProgressBar.setMax(100);
+        bootProgressBar.setProgress(12);
+        GradientDrawable track = new GradientDrawable();
+        track.setColor(0xFF1F2430);
+        track.setCornerRadius(dp(4));
+        GradientDrawable fill = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT, new int[] {0xFF991B1B, 0xFFEF4444});
+        fill.setCornerRadius(dp(4));
+        ClipDrawable clip = new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL);
+        LayerDrawable barBg = new LayerDrawable(new android.graphics.drawable.Drawable[] {track, clip});
+        barBg.setId(0, android.R.id.background);
+        barBg.setId(1, android.R.id.progress);
+        bootProgressBar.setProgressDrawable(barBg);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(dp(280), dp(7));
+        pbLp.topMargin = dp(14);
+        pbLp.bottomMargin = dp(10);
+        bootBox.addView(bootProgressBar, pbLp);
+
+        bootStageText = new TextView(this);
+        bootStageText.setText("Initializing Vulkan & compiling shaders...");
+        bootStageText.setTextSize(11);
+        bootStageText.setTypeface(Typeface.MONOSPACE);
+        bootStageText.setTextColor(0xB8E2E8F0);
+        bootBox.addView(bootStageText);
+
+        FrameLayout.LayoutParams boxLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        bootOverlay.addView(bootBox, boxLp);
+        addContentView(bootOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         editToolbar = new LinearLayout(this);
         editToolbar.setOrientation(LinearLayout.HORIZONTAL);
         editToolbar.setGravity(Gravity.CENTER_VERTICAL);
@@ -443,21 +517,76 @@ public abstract class GameActivity extends SDLActivity {
             @Override
             public void run() {
                 if (!hudRunning) return;
-                if (settings.showFpsHud && fpsHudPill.getVisibility() == View.VISIBLE) {
-                    try {
-                        float[] t = NativeEngine.nativeGetTelemetry();
+                float framesPresented = 0f;
+                try {
+                    float[] t = NativeEngine.nativeGetTelemetry();
+                    if (t != null && t.length >= 3) framesPresented = t[2];
+                    if (settings.showFpsHud && fpsHudPill.getVisibility() == View.VISIBLE) {
                         if (t != null && t.length >= 4) {
                             int speedPct = Math.round(t[3] * (100f / 60f));
                             fpsHudPill.setText(String.format(Locale.US, "%.0f FPS \u00B7 %d%%", t[0], speedPct));
                         } else if (t != null && t.length >= 2) {
                             fpsHudPill.setText(String.format(Locale.US, "%.0f FPS \u00B7 %.1f ms", t[0], t[1]));
                         }
-                    } catch (UnsatisfiedLinkError ignored) {
+                    }
+                } catch (UnsatisfiedLinkError ignored) {
+                }
+
+                // Update boot & shader compilation progress overlay + live in-game shader pill
+                int shadersCompiled = 0;
+                boolean compilingNow = false;
+                int nativePct = -1;
+                String nativeStage = null;
+                try {
+                    int[] bp = NativeEngine.nativeGetBootProgress();
+                    if (bp != null && bp.length >= 3) {
+                        nativePct = bp[0];
+                        shadersCompiled = bp[1];
+                        compilingNow = bp[2] != 0;
+                    }
+                    nativeStage = NativeEngine.nativeGetBootStage();
+                } catch (UnsatisfiedLinkError ignored) {
+                }
+
+                if (!bootDismissed && bootOverlay != null) {
+                    if (framesPresented >= 2f || nativePct >= 100) {
+                        bootDismissed = true;
+                        bootProgressBar.setProgress(100);
+                        bootOverlay.animate().alpha(0f).setDuration(260).withEndAction(() -> {
+                            bootOverlay.setVisibility(View.GONE);
+                        }).start();
+                    } else {
+                        int pct = nativePct >= 0 ? nativePct : Math.min(92, fallbackBootPct);
+                        if (nativePct >= 55 && nativePct < 90 && shadersCompiled > 0) {
+                            pct = Math.min(89, 55 + Math.min(34, shadersCompiled / 2));
+                        } else if (nativePct < 0) {
+                            fallbackBootPct = Math.min(92, fallbackBootPct + 7);
+                        }
+                        bootProgressBar.setProgress(pct);
+                        if (nativeStage != null && !nativeStage.isEmpty()) {
+                            if (shadersCompiled > 0 && nativePct < 90) {
+                                bootStageText.setText(String.format(Locale.US, "%s (%d shaders)  %d%%",
+                                        nativeStage, shadersCompiled, pct));
+                            } else {
+                                bootStageText.setText(String.format(Locale.US, "%s  %d%%", nativeStage, pct));
+                            }
+                        } else {
+                            bootStageText.setText(String.format(Locale.US,
+                                    "Initializing Vulkan & warming shaders...  %d%%", pct));
+                        }
+                    }
+                } else if (shaderPill != null) {
+                    if (compilingNow) {
+                        shaderPill.setText(String.format(Locale.US, "Compiling shaders (%d)...", shadersCompiled));
+                        shaderPill.setVisibility(View.VISIBLE);
+                    } else if (shaderPill.getVisibility() == View.VISIBLE) {
+                        shaderPill.setVisibility(View.GONE);
                     }
                 }
-                uiHandler.postDelayed(this, 400);
+
+                uiHandler.postDelayed(this, bootDismissed ? 350 : 120);
             }
-        }, 400);
+        }, 120);
     }
 
     @Override

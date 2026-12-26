@@ -77,4 +77,9 @@ public final class NativeEngine {
     public static native String nativeExportDiagnosticLog();
 
     public static native void nativeClearLogs();
+
+    /** Optional boot & shader compile progress: int[3] = { percent(0..100), shadersCompiled, compilingNow(0/1) } */
+    public static native int[] nativeGetBootProgress();
+
+    public static native String nativeGetBootStage();
 }

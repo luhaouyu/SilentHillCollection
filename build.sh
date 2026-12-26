@@ -76,8 +76,12 @@ if [ -f assets/sh3/SLUS_206.22 ]; then
             -o "$TOOLS_BUILD/vurecomp"
     fi
     if [ -z "$(ls -A generated/sh3_vu/*.cpp 2>/dev/null || true)" ]; then
-        echo "=== Extracting & AOT-recompiling Silent Hill 3 VU1 microprograms ==="
-        "$TOOLS_BUILD/vurecomp" - generated/sh3_vu --elf assets/sh3/SLUS_206.22 || true
+        VU_SRC="-"
+        if [ -d assets/sh3/vu_dump ] && [ -n "$(ls -A assets/sh3/vu_dump/*.bin 2>/dev/null || true)" ]; then
+            VU_SRC="assets/sh3/vu_dump"
+        fi
+        echo "=== Extracting & AOT-recompiling Silent Hill 3 VU1 microprograms ($VU_SRC) ==="
+        "$TOOLS_BUILD/vurecomp" "$VU_SRC" generated/sh3_vu --elf assets/sh3/SLUS_206.22
     fi
 fi
 

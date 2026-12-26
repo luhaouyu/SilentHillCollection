@@ -24,7 +24,10 @@
 #include <SPIRV/GlslangToSpv.h>
 #include <glslang/Public/ResourceLimits.h>
 #include <glslang/Public/ShaderLang.h>
+#include <atomic>
 #include <mutex>
+std::atomic<uint32_t> g_android_shaders_compiled{0};
+std::atomic<bool> g_android_shader_compiling{false};
 #endif
 
 #include <cstring>
@@ -245,6 +248,13 @@ std::optional<VKShaderCache::SPIRVCodeVector> VKShaderCache::CompileShaderToSPV(
 	std::optional<VKShaderCache::SPIRVCodeVector> ret;
 	static std::mutex s_glslang_mutex;
 	static bool s_glslang_init = false;
+	struct CompilingGuard {
+		CompilingGuard() { g_android_shader_compiling.store(true, std::memory_order_relaxed); }
+		~CompilingGuard() {
+			g_android_shaders_compiled.fetch_add(1, std::memory_order_relaxed);
+			g_android_shader_compiling.store(false, std::memory_order_relaxed);
+		}
+	} compile_guard;
 	std::lock_guard<std::mutex> lock(s_glslang_mutex);
 	if (!s_glslang_init)
 	{

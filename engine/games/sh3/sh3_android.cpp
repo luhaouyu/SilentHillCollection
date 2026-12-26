@@ -47,6 +47,10 @@ void register_generated_vu();
 static inline void register_generated_vu() {}
 #endif
 
+// Shader compile progress counters exported by VKShaderCache.cpp
+extern std::atomic<uint32_t> g_android_shaders_compiled;
+extern std::atomic<bool> g_android_shader_compiling;
+
 namespace {
 
 // ============================================================================
@@ -219,11 +223,20 @@ std::atomic<int16_t> g_touch_ly{0};
 std::atomic<int16_t> g_touch_rx{0};
 std::atomic<int16_t> g_touch_ry{0};
 
-// Telemetry atomics
+// Telemetry & boot progress atomics
 std::atomic<float> g_render_fps{0.0f};
 std::atomic<float> g_frame_ms{16.7f};
 std::atomic<float> g_frames_presented{0.0f};
 std::atomic<float> g_sim_fps{0.0f};
+std::atomic<int> g_boot_percent{5};
+std::mutex g_boot_stage_mutex;
+std::string g_boot_stage = "Initializing Silent Hill 3...";
+
+void SetBootStage(int pct, const char* stage) {
+    g_boot_percent.store(pct, std::memory_order_release);
+    std::lock_guard<std::mutex> lk(g_boot_stage_mutex);
+    g_boot_stage = stage ? stage : "";
+}
 
 // SDL3 Audio Stream for SPU2 (48 kHz Stereo S16)
 std::mutex g_audio_mutex;
@@ -522,6 +535,22 @@ JNIEXPORT void JNICALL Java_com_shcollection_port_NativeEngine_nativeClearLogs(J
     g_log_ring.clear();
 }
 
+JNIEXPORT jintArray JNICALL Java_com_shcollection_port_NativeEngine_nativeGetBootProgress(JNIEnv* env, jclass) {
+    jint out[3] = {
+        g_boot_percent.load(std::memory_order_acquire),
+        jint(g_android_shaders_compiled.load(std::memory_order_relaxed)),
+        g_android_shader_compiling.load(std::memory_order_relaxed) ? 1 : 0,
+    };
+    jintArray arr = env->NewIntArray(3);
+    if (arr) env->SetIntArrayRegion(arr, 0, 3, out);
+    return arr;
+}
+
+JNIEXPORT jstring JNICALL Java_com_shcollection_port_NativeEngine_nativeGetBootStage(JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lk(g_boot_stage_mutex);
+    return env->NewStringUTF(g_boot_stage.c_str());
+}
+
 }  // extern "C"
 
 // ============================================================================
@@ -564,8 +593,10 @@ int SDL_main(int, char**) {
         init_scale_pct = g_cfg.render_scale;
     }
 
+    SetBootStage(15, "Opening Silent Hill 3 PS2 ISO...");
     iso = FindSh3Iso(iso);
     if (iso.empty()) {
+        SetBootStage(0, "Silent Hill 3 ISO not found");
         LOGE("Silent Hill 3 PS2 ISO not found in /storage/emulated/0/SilentHillCollection/");
         SDL_DestroyWindow(win);
         SDL_Quit();
@@ -582,8 +613,8 @@ int SDL_main(int, char**) {
     setenv("PS2_GS", "pcsx2", 1);
     setenv("PS2_GS_API", "vulkan", 1);
     setenv("PS2_GS_CACHE", gs_cache.c_str(), 1);
-    // Let PCSX2's official SLUS-20622 game-list fix (minimumBlendingLevel=4, deinterlace=9) apply:
-    // Mali-G57 & Adreno support VK_EXT_rasterization_order_attachment_access in hardware!
+    // Basic blending uses native Vulkan hardware blending: crisp transparent menu text + zero CopyRect stalls on Mali!
+    setenv("PS2_GS_BLEND", "1", 1);
     const std::string vu_dump_dir = proj_dir + "/vu_dump";
     std::filesystem::create_directories(vu_dump_dir, ec);
     setenv("PS2_SCALE", init_scale_pct >= 150 ? "2" : "1", 1);
@@ -607,16 +638,19 @@ int SDL_main(int, char**) {
     ps2::g_options.auto_record = false;
 
     if (!ps2::disc::open(iso)) {
+        SetBootStage(0, "Failed to open PS2 ISO");
         LOGE("ps2::disc::open failed for %s", iso.c_str());
         SDL_DestroyWindow(win);
         SDL_Quit();
         return 1;
     }
 
+    SetBootStage(28, "Reading SLUS_206.22 boot ELF...");
     std::string boot_prog;
     std::vector<std::uint8_t> disc_elf;
     std::string why;
     if (!ps2::disc::read_boot_elf(boot_prog, disc_elf, why)) {
+        SetBootStage(0, "Failed to read PS2 boot ELF");
         LOGE("ps2::disc::read_boot_elf failed: %s", why.c_str());
         SDL_DestroyWindow(win);
         SDL_Quit();
@@ -624,7 +658,8 @@ int SDL_main(int, char**) {
     }
     LOGI("Loaded PS2 boot ELF: %s (%zu bytes)", boot_prog.c_str(), disc_elf.size());
 
-    // Register AOT recompiled SH3 MIPS R5900 code + PCSX2 Vulkan GS backend
+    // Register AOT recompiled SH3 MIPS R5900 + VU1 code + PCSX2 Vulkan GS backend
+    SetBootStage(40, "Registering AOT ARM64 EE & VU1 modules...");
     register_generated_code();
     register_generated_vu();
     ps2::gs::offer(ps2::gs::pcsx2::backend());
@@ -632,6 +667,7 @@ int SDL_main(int, char**) {
     ps2::gs::pcsx2::set_cache_folder(gs_cache);
     ps2::set_audio_sink(PushSpu2Audio);
 
+    SetBootStage(55, "Compiling Vulkan shaders & warming cache...");
     ps2::WindowTarget target{};
     target.kind = ps2::WindowTarget::Android;
     target.surface = anw;
@@ -641,11 +677,13 @@ int SDL_main(int, char**) {
     const bool attached = ps2::attach_window(target);
     LOGI("ps2::attach_window => %s (backend_on=%d)", attached ? "OK" : "FALSE", ps2::gs::backend_on() ? 1 : 0);
     if (!attached) {
+        SetBootStage(0, "Vulkan GS init failed (check silenthill3.log)");
         LOGE("Vulkan pcsx2-gs failed to open on ANativeWindow; aborting cleanly (check stderr lines above)");
         SDL_DestroyWindow(win);
         SDL_Quit();
         return 1;
     }
+    SetBootStage(90, "Starting PS2 Emotion Engine & VU1...");
 
     // Match sdk_ps2/host/window.cpp threading contract:
     // 1. on_vblank posts present to the render thread & paces NTSC 59.94 Hz
@@ -780,6 +818,7 @@ int SDL_main(int, char**) {
 
         const ps2::Rendered r = ps2::render_pending(true, {}, {}, 8.0);
         if (r == ps2::Rendered::presented) {
+            if (total_presented == 0) SetBootStage(100, "Ready");
             ++presented_in_window;
             ++total_presented;
         } else if (r == ps2::Rendered::idle) {

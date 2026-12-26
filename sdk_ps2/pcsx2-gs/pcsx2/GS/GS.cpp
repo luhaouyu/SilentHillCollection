@@ -1003,6 +1003,9 @@ void GSFreeWrappedMemory(void* ptr, size_t size, size_t repeat)
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <android/sharedmem.h>
+#endif
 
 static int s_shm_fd = -1;
 
@@ -1010,6 +1013,32 @@ void* GSAllocateWrappedMemory(size_t size, size_t repeat)
 {
 	pxAssert(s_shm_fd == -1);
 
+#ifdef __ANDROID__
+	s_shm_fd = ASharedMemory_create("GS.mem", size);
+	if (s_shm_fd < 0)
+	{
+		fprintf(stderr, "ASharedMemory_create failed due to %s\n", strerror(errno));
+		return nullptr;
+	}
+
+	void* fifo = mmap(nullptr, size * repeat, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (fifo == MAP_FAILED)
+	{
+		close(s_shm_fd);
+		s_shm_fd = -1;
+		return nullptr;
+	}
+
+	for (size_t i = 0; i < repeat; i++)
+	{
+		void* base = (u8*)fifo + size * i;
+		u8* next = (u8*)mmap(base, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, s_shm_fd, 0);
+		if (next != base)
+			fprintf(stderr, "Fail to mmap contiguous segment %zu\n", i);
+	}
+
+	return fifo;
+#else
 	const char* file_name = "/GS.mem";
 	s_shm_fd = shm_open(file_name, O_RDWR | O_CREAT | O_EXCL, 0600);
 	if (s_shm_fd != -1)
@@ -1036,6 +1065,7 @@ void* GSAllocateWrappedMemory(size_t size, size_t repeat)
 	}
 
 	return fifo;
+#endif
 }
 
 void GSFreeWrappedMemory(void* ptr, size_t size, size_t repeat)

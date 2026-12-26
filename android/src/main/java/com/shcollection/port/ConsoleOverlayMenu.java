@@ -323,14 +323,6 @@ public class ConsoleOverlayMenu extends FrameLayout {
                 settings.aspectMode = (settings.aspectMode + (dir == 0 ? 1 : dir) + aspects.length) % aspects.length;
             });
 
-            if ("sh3".equals(ProjectStorage.getActiveGame())) {
-                final String[] gsRenderers = {"PCSX2-GS (Accurate)", "Native Vulkan (Beta)"};
-                addOptionRow("PS2 GS Renderer", () -> gsRenderers[settings.gsRenderer % gsRenderers.length], dir -> {
-                    settings.gsRenderer = (settings.gsRenderer + (dir == 0 ? 1 : dir) + gsRenderers.length) % gsRenderers.length;
-                });
-                addInfoRow("Renderer Note", "Restart SH3 to switch GS");
-            }
-
             if (!"sh4".equals(ProjectStorage.getActiveGame()) && !"sh3".equals(ProjectStorage.getActiveGame())) {
                 final String[] camModes = {"Classic (Fixed)", "Free TPP"};
                 addOptionRow("Camera Mode", () -> camModes[settings.cameraMode % camModes.length], dir -> {

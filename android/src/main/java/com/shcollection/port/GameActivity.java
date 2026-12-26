@@ -302,10 +302,8 @@ public abstract class GameActivity extends SDLActivity {
 
         // Animated Silent Hill atmospheric boot & Vulkan shader compilation screen
         bootOverlay = new BootLoadingView(this);
-        String engineSub = "sh3pcrecomp".equals(getNativeLibName())
+        String engineSub = "sh3".equals(getGameId())
                 ? "PC NATIVE ARM64 RECOMP · VULKAN 1.1+"
-                : "sh3".equals(getGameId())
-                ? "PS2 NATIVE ARM64 RECOMP · VULKAN GS"
                 : "XBOX NATIVE ARM64 RECOMP · VULKAN 1.1+";
         bootOverlay.configure(getGameDisplayName(), engineSub);
         bootOverlay.setProgressState(12, "Initializing Vulkan & warming shaders");

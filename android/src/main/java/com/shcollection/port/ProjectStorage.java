@@ -156,11 +156,6 @@ public final class ProjectStorage {
                     || lowerName.contains("hill 4") || lowerName.contains("hill4")) return 10;
             return 0;
         }
-        if (GAME_SH3.equals(gameId)) {
-            if (lowerName.contains("sh3") || lowerName.contains("hill 3") || lowerName.contains("hill3")
-                    || lowerName.contains("20622") || lowerName.contains("51434")) return 10;
-            return 0;
-        }
         if (GAME_SH2.equals(gameId)) {
             if (lowerName.contains("restless") || lowerName.contains("sh2")
                     || lowerName.contains("hill 2") || lowerName.contains("hill2")) return 10;
@@ -190,8 +185,7 @@ public final class ProjectStorage {
     public static File findIsoForGame(Context ctx, String gameId) {
         if (!hasAllFilesAccess(ctx)) return null;
         if (GAME_SH3.equals(gameId)) {
-            File pcExe = findSh3PcExe(ctx);
-            if (pcExe != null) return pcExe;
+            return findSh3PcExe(ctx);
         }
 
         List<File> dirs = new ArrayList<>();

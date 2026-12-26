@@ -45,7 +45,7 @@
             android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen"
             android:preferMinimalPostProcessing="true" />
 
-        <!-- Isolated native process for Silent Hill 3 (libsh3recomp.so, PS2 SLUS-20622) -->
+        <!-- Isolated native process for Silent Hill 3 (libsh3pcrecomp.so, PC Native Vulkan) -->
         <activity
             android:name=".Sh3GameActivity"
             android:exported="false"

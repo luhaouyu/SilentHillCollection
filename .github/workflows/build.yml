@@ -1,4 +1,4 @@
-# Builds Silent Hill Collection Android APK (SH2: Restless Dreams + SH4: The Room) on GitHub Actions
+# Builds Silent Hill Collection Android APK (SH2 Xbox + SH3 PC + SH4 Xbox) on GitHub Actions
 name: Build Silent Hill Collection Android APK
 
 on:
@@ -53,77 +53,40 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             "platforms;android-34" "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION"
 
-      - name: Decrypt SH2, SH3 & SH4 executables
+      - name: Decrypt SH2, SH3 PC & SH4 executables
         env:
           XBE_KEY: ${{ secrets.XBE_KEY }}
-          SH3_ELF_KEY: ${{ secrets.SH3_ELF_KEY }}
-          SH3_IOP_KEY: ${{ secrets.SH3_IOP_KEY }}
           SH3_PC_KEY: ${{ secrets.SH3_PC_KEY }}
         run: |
           if [ -z "$XBE_KEY" ]; then echo "::error::Missing XBE_KEY secret"; exit 1; fi
-          if [ -z "$SH3_ELF_KEY" ]; then echo "::error::Missing SH3_ELF_KEY secret"; exit 1; fi
+          if [ -z "$SH3_PC_KEY" ]; then echo "::error::Missing SH3_PC_KEY secret"; exit 1; fi
           if [ ! -f ci/sh2_default.xbe.enc ]; then echo "::error::Missing ci/sh2_default.xbe.enc"; exit 1; fi
-          if [ ! -f ci/sh3_elf.enc ]; then echo "::error::Missing ci/sh3_elf.enc"; exit 1; fi
+          if [ ! -f ci/sh3_pc.exe.enc ]; then echo "::error::Missing ci/sh3_pc.exe.enc"; exit 1; fi
           if [ ! -f ci/sh4_default.xbe.enc ]; then echo "::error::Missing ci/sh4_default.xbe.enc"; exit 1; fi
-          mkdir -p assets/sh2 assets/sh3 assets/sh4
+          mkdir -p assets/sh2 assets/sh3_pc assets/sh4
           printf '%s' "$XBE_KEY" | tr -d '\r\n' > "$RUNNER_TEMP/xbe.key"
-          printf '%s' "$SH3_ELF_KEY" | tr -d '\r\n' > "$RUNNER_TEMP/sh3.key"
+          printf '%s' "$SH3_PC_KEY" | tr -d '\r\n' > "$RUNNER_TEMP/sh3_pc.key"
 
           openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
             -in ci/sh2_default.xbe.enc -out assets/sh2/default.xbe -pass "file:$RUNNER_TEMP/xbe.key"
           openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
             -in ci/sh4_default.xbe.enc -out assets/sh4/default.xbe -pass "file:$RUNNER_TEMP/xbe.key"
           openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
-            -in ci/sh3_elf.enc -out assets/sh3/SLUS_206.22 -pass "file:$RUNNER_TEMP/sh3.key"
-          if [ -f ci/sh3_vu_dump.tar.gz.enc ]; then
-            openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
-              -in ci/sh3_vu_dump.tar.gz.enc -out "$RUNNER_TEMP/sh3_vu_dump.tar.gz" -pass "file:$RUNNER_TEMP/sh3.key"
-            tar -xzf "$RUNNER_TEMP/sh3_vu_dump.tar.gz" -C assets/sh3
-            rm -f "$RUNNER_TEMP/sh3_vu_dump.tar.gz"
-            echo "SH3 VU1 microprograms unpacked: $(ls assets/sh3/vu_dump/*.bin 2>/dev/null | wc -l) files"
-          fi
-          if [ -f ci/sh3_overlays.tar.gz.enc ]; then
-            openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
-              -in ci/sh3_overlays.tar.gz.enc -out "$RUNNER_TEMP/sh3_overlays.tar.gz" -pass "file:$RUNNER_TEMP/sh3.key"
-            tar -xzf "$RUNNER_TEMP/sh3_overlays.tar.gz" -C assets/sh3
-            rm -f "$RUNNER_TEMP/sh3_overlays.tar.gz"
-            echo "SH3 EE chapter overlays unpacked: $(ls assets/sh3/overlays/*.bin 2>/dev/null | wc -l) files"
-          fi
-          if [ -f ci/sh3_iop_blocks.bin.enc ] && [ -n "${SH3_IOP_KEY:-}" ]; then
-            printf '%s' "$SH3_IOP_KEY" | tr -d '\r\n' > "$RUNNER_TEMP/sh3_iop.key"
-            openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
-              -in ci/sh3_iop_blocks.bin.enc -out "$RUNNER_TEMP/sh3_iop_blocks.bin.gz" -pass "file:$RUNNER_TEMP/sh3_iop.key"
-            gzip -d -c "$RUNNER_TEMP/sh3_iop_blocks.bin.gz" > assets/sh3/iop_blocks.bin
-            rm -f "$RUNNER_TEMP/sh3_iop_blocks.bin.gz" "$RUNNER_TEMP/sh3_iop.key"
-            echo "SH3 IOP AOT blocks unpacked: $(wc -c < assets/sh3/iop_blocks.bin) bytes"
-          fi
-          if [ -f ci/sh3_pc.exe.enc ] && [ -n "${SH3_PC_KEY:-}" ]; then
-            mkdir -p assets/sh3_pc
-            printf '%s' "$SH3_PC_KEY" | tr -d '\r\n' > "$RUNNER_TEMP/sh3_pc.key"
-            openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 \
-              -in ci/sh3_pc.exe.enc -out assets/sh3_pc/sh3.exe -pass "file:$RUNNER_TEMP/sh3_pc.key"
-            rm -f "$RUNNER_TEMP/sh3_pc.key"
-            sha3pc=$(sha1sum assets/sh3_pc/sh3.exe | cut -d' ' -f1)
-            echo "SH3 PC sh3.exe SHA-1: $sha3pc"
-            if [ "$sha3pc" != "aa2aca6dba19bf510c9c2e92eefdc15e98266581" ]; then
-              echo "::error::SHA-1 mismatch for Silent Hill 3 PC sh3.exe"
-              exit 1
-            fi
-          fi
-          rm -f "$RUNNER_TEMP/xbe.key" "$RUNNER_TEMP/sh3.key"
+            -in ci/sh3_pc.exe.enc -out assets/sh3_pc/sh3.exe -pass "file:$RUNNER_TEMP/sh3_pc.key"
+          rm -f "$RUNNER_TEMP/xbe.key" "$RUNNER_TEMP/sh3_pc.key"
 
           sha2=$(sha1sum assets/sh2/default.xbe | cut -d' ' -f1)
-          sha3=$(sha1sum assets/sh3/SLUS_206.22 | cut -d' ' -f1)
+          sha3pc=$(sha1sum assets/sh3_pc/sh3.exe | cut -d' ' -f1)
           sha4=$(sha1sum assets/sh4/default.xbe | cut -d' ' -f1)
           echo "SH2 default.xbe SHA-1: $sha2"
-          echo "SH3 SLUS_206.22 SHA-1: $sha3"
+          echo "SH3 PC sh3.exe SHA-1:  $sha3pc"
           echo "SH4 default.xbe SHA-1: $sha4"
           if [ "$sha2" != "d17c832b5a2ea08ec98360e2e5e16e012793caa2" ]; then
             echo "::error::SHA-1 mismatch for Silent Hill 2 default.xbe"
             exit 1
           fi
-          if [ "$sha3" != "dbb94538294b21be38035c0ce6b78354bdfdf2a7" ]; then
-            echo "::error::SHA-1 mismatch for Silent Hill 3 SLUS_206.22"
+          if [ "$sha3pc" != "aa2aca6dba19bf510c9c2e92eefdc15e98266581" ]; then
+            echo "::error::SHA-1 mismatch for Silent Hill 3 PC sh3.exe"
             exit 1
           fi
           if [ "$sha4" != "b1de953b8a85c99a60442ab9c3e0a5e60c8823f9" ]; then
@@ -200,7 +163,7 @@ jobs:
           key: shc-ndk28-arm64
           max-size: 2G
 
-      - name: Recompile SH2 & SH4 XBEs & Build Release APK
+      - name: Recompile SH2, SH3 PC & SH4 and Build Release APK
         env:
           USE_CCACHE: "1"
         run: |
@@ -230,7 +193,7 @@ jobs:
 
             ### Included Playable Titles
             - **Silent Hill 2: Restless Dreams** (Original Xbox XDK 3925 — isolated `:sh2` process)
-            - **Silent Hill 3** (PS2 SLUS-20622 MIPS R5900 Static Recomp + Vulkan GS — isolated `:sh3` process!)
+            - **Silent Hill 3** (PC Windows x86 Static Recomp + Native Vulkan 1.1+ — isolated `:sh3` process)
             - **Silent Hill 4: The Room** (Original Xbox XDK 5849 — isolated `:sh4` process)
 
             ### Highlights

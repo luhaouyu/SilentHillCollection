@@ -146,7 +146,16 @@ WIN32_STDCALL(GetWindowThreadProcessId, 2) {
 WIN32_STDCALL(AttachThreadInput, 3) { return 1u; }
 WIN32_STDCALL(LoadIconA, 2) { return 0x7001u; }
 WIN32_STDCALL(LoadStringA, 4) {
-    if (a[2] && a[3] > 1) { std::strcpy(static_cast<char*>(HostPtr(a[2])), "Silent Hill 3"); return 13u; }
+    uint32_t uid = a[1];
+    char buf[64];
+    int n = std::snprintf(buf, sizeof(buf), "SH3_STR_%u", uid);
+    LOGW("user32: LoadStringA(uID=%u) -> '%s'", uid, buf);
+    if (a[2] && a[3] > 1) {
+        size_t copy = std::min<size_t>(size_t(n), size_t(a[3] - 1));
+        std::memcpy(HostPtr(a[2]), buf, copy);
+        static_cast<char*>(HostPtr(a[2]))[copy] = 0;
+        return uint32_t(copy);
+    }
     return 0u;
 }
 WIN32_STDCALL(MessageBoxA, 4) {

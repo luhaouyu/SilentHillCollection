@@ -129,13 +129,21 @@ HLE_STDCALL(D3DDevice_MakeSpace1, 1) {
 #if defined(HAS_D3DDevice_Present) && HAS_D3DDevice_Present
 namespace {
 uint8_t g_sh2_game_vblank_div = 2;
+uint32_t g_sh2_present_counter = 0;
+uint32_t g_sh2_last_cam_commit_present = 0;
 std::chrono::steady_clock::time_point g_sh2_last_voice_tp{};
 bool g_sh2_had_voice = false;
 
-// Detect active Criware ADXT voice dialogue via SH2's voice handle (0x006AF580 -> ADXT_GetStat byte[+1]).
-// Stat 1=DECINFO, 2=PREP, 3=PLAYING, 4=DECEND. Holds a 1.0s grace tail after each spoken line so
-// multi-sentence dialogues & cutscenes never briefly jump to 60 FPS and advance subtitles ahead of audio!
-inline bool Sh2VoiceDialogueActive() {
+// Detect active SH2 in-engine cutscene OR voiced dialogue:
+//  - 0x00E76F94: GetCutsceneID() (sub_000D9F50) — non-zero for the ENTIRE duration of every in-engine
+//    cutscene (including silent intros before dialogue begins, so frame-counted subtitles never run 2x!).
+//  - 0x00D7EAC0: demo voice stream active (sub_0012C560).
+//  - 0x00D7EAC4: voice.afs single-line dialogue active (sub_0012C610).
+//  - 0x006AF580..0x006AF58C: Criware ADXT handles (ADXT_GetStat byte[+1] in 1..4).
+inline bool Sh2CutsceneOrVoiceActive() {
+    if (mem::IsCommitted(0x00E76F94u) && R32(0x00E76F94u) != 0u) return true;
+    if (mem::IsCommitted(0x00D7EAC0u) && R32(0x00D7EAC0u) != 0u) return true;
+    if (mem::IsCommitted(0x00D7EAC4u) && R32(0x00D7EAC4u) != 0u) return true;
     bool playing = false;
     if (mem::IsCommitted(0x006AF580u)) {
         uint32_t adxt = R32(0x006AF580u);
@@ -159,17 +167,19 @@ inline bool Sh2VoiceDialogueActive() {
 }
 
 inline bool Sh2InFreeGameplay() {
+    if (Sh2CutsceneOrVoiceActive()) return false;
+    // Require SH2_CamCommit (0x001371A0) to have run recently so cutscenes/FMVs/inspects never unlock 60 FPS!
+    if ((g_sh2_present_counter - g_sh2_last_cam_commit_present) > 2u) return false;
     return mem::IsCommitted(0x00FF7F90u) &&
            mem::IsCommitted(0x00FED880u) &&
            R32(0x00FF7F90u) == 0u &&
            (R32(0x00FED7C8u) & 3u) == 0u &&
-           R32(0x00FED7C0u) != 0u &&
-           !Sh2VoiceDialogueActive();
+           R32(0x00FED7C0u) != 0u;
 }
 inline uint8_t EffectiveSh2VBlankDiv() {
-    // Always lock voiced dialogues & cutscenes to exact native 30 FPS (divider 2) so SH2's
-    // frame-counted subtitle engine stays 100% synced with spoken ADX voice tracks!
-    if (Sh2VoiceDialogueActive()) return 2u;
+    // Always lock cutscenes & voiced dialogues to exact native 30 FPS (divider 2) from frame 1
+    // so SH2's frame-counted subtitle timer stays 100% synced with animations & spoken audio!
+    if (Sh2CutsceneOrVoiceActive()) return 2u;
     uint32_t cap = br::config::Current().fps_limit;
     if (cap == 0 || cap > 30) {
         // Unlock 30 -> 60/90 FPS ONLY during active silent free gameplay!
@@ -179,10 +189,18 @@ inline uint8_t EffectiveSh2VBlankDiv() {
     return g_sh2_game_vblank_div >= 2u ? g_sh2_game_vblank_div : 2u;
 }
 inline void SyncSh2VBlankDiv() {
+    static uint8_t s_last_div = 0;
     if (mem::IsCommitted(0x00DF567Fu)) {
         auto* p = static_cast<uint8_t*>(HostPtr(0x00DF567Fu));
         uint8_t want = EffectiveSh2VBlankDiv();
         if (*p != want) *p = want;
+        if (want != s_last_div) {
+            s_last_div = want;
+            uint32_t cid = mem::IsCommitted(0x00E76F94u) ? R32(0x00E76F94u) : 0u;
+            uint32_t dv = mem::IsCommitted(0x00D7EAC0u) ? R32(0x00D7EAC0u) : 0u;
+            uint32_t va = mem::IsCommitted(0x00D7EAC4u) ? R32(0x00D7EAC4u) : 0u;
+            LOGI("sh2: vblank_div=%u (cutscene_id=%u demo_voice=%u voice_afs=%u)", want, cid, dv, va);
+        }
     }
     // Sync SH2's native display refresh-rate divisor (0x0067A930, used by sub_0011BCA0: dt = vblanks / [0x67A930])
     // so 90 FPS / 120 FPS Unlimited runs at exact 100% real-time speed without fast-forward, while keeping
@@ -206,6 +224,7 @@ inline void SyncSh2VBlankDiv() {
 HLE_STDCALL(D3DDevice_Present, 4) {
     static uint32_t s_presents = 0;
     ++s_presents;
+    g_sh2_present_counter = s_presents;
     SyncSh2VBlankDiv();
     br::logger::NotePresent(s_presents);
     if (s_presents == 1) br::logger::SetStage("rendering");
@@ -620,6 +639,7 @@ inline bool Sh2RaycastWall(X86Context& ctx,
 HLE_CDECL(SH2_CamCommit) {
     static float s_fov_base_dist = 0.0f;
     static float s_fov_applied_dist = 0.0f;
+    g_sh2_last_cam_commit_present = g_sh2_present_counter;
 
     bool in_gameplay = mem::IsCommitted(0x00FF7F90u) &&
                        mem::IsCommitted(0x00FED880u) &&

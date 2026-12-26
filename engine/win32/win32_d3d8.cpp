@@ -1138,6 +1138,46 @@ WIN32_STDCALL(Dev_CreateTexture, 8) {
     return D3D_OK;
 }
 
+WIN32_STDCALL(Dev_CreateVolumeTexture, 9) {
+    std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
+    uint32_t out_pp = a[8];
+    if (!out_pp) return D3DERR_INVALIDCALL;
+    // Return a minimal valid texture object so capability probes & Release() succeed cleanly
+    auto tex = std::make_shared<PcTexture>();
+    tex->id = g_next_res_id++;
+    tex->width = std::max(1u, a[1]);
+    tex->height = std::max(1u, a[2]);
+    tex->levels = 1;
+    tex->com_va = AllocComObject(g_vt_tex8, tex->id);
+    g_textures[tex->id] = tex;
+    W32(out_pp, tex->com_va);
+    return D3D_OK;
+}
+
+WIN32_STDCALL(Dev_CreateCubeTexture, 7) {
+    std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
+    uint32_t edge = std::max(1u, a[1]), usage = a[3], pc_fmt = a[4], pool = a[5], out_pp = a[6];
+    if (!out_pp) return D3DERR_INVALIDCALL;
+    auto tex = std::make_shared<PcTexture>();
+    tex->id = g_next_res_id++;
+    tex->width = edge;
+    tex->height = edge;
+    tex->levels = 1;
+    tex->pc_fmt = pc_fmt;
+    tex->usage = usage;
+    tex->pool = pool;
+    auto s = CreateSurfaceObj(edge, edge, pc_fmt, usage, pool, 0, 0, tex->id, 0);
+    if (s) {
+        tex->hdr_va = s->hdr_va;
+        tex->data_va = s->data_va;
+        tex->level_surf_ids.push_back(s->id);
+    }
+    tex->com_va = AllocComObject(g_vt_tex8, tex->id);
+    g_textures[tex->id] = tex;
+    W32(out_pp, tex->com_va);
+    return D3D_OK;
+}
+
 WIN32_STDCALL(Dev_CreateVertexBuffer, 6) {
     std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
     uint32_t len = std::max(4u, a[1]), usage = a[2], fvf = a[3], pool = a[4], out_pp = a[5];
@@ -1955,8 +1995,8 @@ void RegisterD3D8Imports() {
         thunk_Dev_SetGammaRamp,              // 18
         thunk_D3dStubOk2,                    // 19 GetGammaRamp
         thunk_Dev_CreateTexture,             // 20
-        thunk_D3dStubOk6,                    // 21 CreateVolumeTexture
-        thunk_D3dStubOk6,                    // 22 CreateCubeTexture
+        thunk_Dev_CreateVolumeTexture,       // 21 CreateVolumeTexture (9 args incl this)
+        thunk_Dev_CreateCubeTexture,         // 22 CreateCubeTexture (7 args incl this)
         thunk_Dev_CreateVertexBuffer,        // 23
         thunk_Dev_CreateIndexBuffer,         // 24
         thunk_Dev_CreateRenderTarget,        // 25

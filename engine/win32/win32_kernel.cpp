@@ -634,9 +634,14 @@ WIN32_STDCALL(GetStdHandle, 1) { return a[0]; }
 WIN32_STDCALL(SetStdHandle, 2) { return 1u; }
 WIN32_STDCALL(GetOverlappedResult, 4) { return 1u; }
 WIN32_STDCALL(GetFileAttributesA, 1) {
-    std::string host = ResolveWinPath(ReadCString(a[0]), false);
+    std::string raw = ReadCString(a[0]);
+    std::string host = ResolveWinPath(raw, false);
     std::error_code ec;
-    if (!fs::exists(host, ec)) { tl_last_err = 2u; return 0xFFFFFFFFu; }
+    if (!fs::exists(host, ec)) {
+        LOGW("win32: GetFileAttributesA('%s') -> '%s' NOT FOUND", raw.c_str(), host.c_str());
+        tl_last_err = 2u;
+        return 0xFFFFFFFFu;
+    }
     return fs::is_directory(host, ec) ? 0x10u : 0x80u;
 }
 WIN32_STDCALL(CreateDirectoryA, 2) {
@@ -880,9 +885,20 @@ WIN32_STDCALL(GetFullPathNameA, 4) {
     if (a[3] && mem::IsCommitted(a[3])) W32(a[3], a[2]);
     return n;
 }
-WIN32_STDCALL(GetDriveTypeA, 1) { return 3u; }      // DRIVE_FIXED
-WIN32_STDCALL(GetLogicalDrives, 0) { return 4u; }   // C:
-WIN32_STDCALL(GetVolumeInformationA, 8) { return 1u; }
+WIN32_STDCALL(GetDriveTypeA, 1) {
+    std::string d = Lower(ReadCString(a[0]));
+    if (!d.empty() && d[0] == 'd') return 5u;  // DRIVE_CDROM
+    return 3u;                                 // DRIVE_FIXED
+}
+WIN32_STDCALL(GetLogicalDrives, 0) { return (1u << 2) | (1u << 3); }  // C: and D:
+WIN32_STDCALL(GetVolumeInformationA, 8) {
+    if (a[1] && a[2] > 8) std::strcpy(static_cast<char*>(HostPtr(a[1])), "SH3_DVD");
+    if (a[3]) W32(a[3], 0x53483301u);
+    if (a[4]) W32(a[4], 255u);
+    if (a[5]) W32(a[5], 0u);
+    if (a[6] && a[7] > 4) std::strcpy(static_cast<char*>(HostPtr(a[6])), "UDF");
+    return 1u;
+}
 
 WIN32_STDCALL(GetACP, 0) { return 1252u; }
 WIN32_STDCALL(GetOEMCP, 0) { return 437u; }
@@ -1030,11 +1046,11 @@ WIN32_STDCALL(RegCloseKey, 1) { return 0u; }
 WIN32_STDCALL(RegQueryValueExA, 6) {
     std::string val = Lower(ReadCString(a[1]));
     uint32_t type_out = a[3], data_out = a[4], sz_out = a[5];
-    if (val == "installpath" || val == "data" || val == "movie" || val == "save") {
-        std::string str = (val == "data") ? "C:\\Silent Hill 3\\data\\"
-                        : (val == "movie") ? "C:\\Silent Hill 3\\data\\movie\\"
-                        : (val == "save") ? "C:\\Silent Hill 3\\savedata\\"
-                        : "C:\\Silent Hill 3\\";
+    // SH3 concatenates "data/pic/konami.bmp", "data/movie/op.000", "data/sound/sd.afs"
+    // directly onto reg["data"] / reg["movie"] / reg["sound"]!
+    if (val == "installpath" || val == "data" || val == "movie" || val == "sound" || val == "save") {
+        std::string str = (val == "save") ? "C:\\Silent Hill 3\\savedata\\"
+                                          : "C:\\Silent Hill 3\\";
         if (type_out) W32(type_out, 1u);  // REG_SZ
         if (data_out && sz_out && R32(sz_out) > str.size()) {
             std::strcpy(static_cast<char*>(HostPtr(data_out)), str.c_str());
@@ -1270,6 +1286,10 @@ void ResolvePeImports(const xbe::Image& img, const std::string& game_dir, const 
     g_game_dir = game_dir;
     g_save_dir = data_dir;
     g_pe_base = img.base;
+    {
+        std::error_code ec;
+        fs::create_directories(fs::path(g_save_dir) / "savedata", ec);
+    }
 
     RegisterKernelImports();
     RegisterUserImports();

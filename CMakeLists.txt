@@ -336,7 +336,6 @@ if(EXISTS "${PS2_GENERATED_SH3}" AND EXISTS "${PS2_SDK}/runtime/src/system.cpp")
             glslang
             glslang-default-resource-limits
             SPIRV
-            vulkan
             android
             log
             dl

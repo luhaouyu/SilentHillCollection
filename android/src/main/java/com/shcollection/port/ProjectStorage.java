@@ -105,12 +105,7 @@ public final class ProjectStorage {
     public static File projectDirForGame(Context ctx, String gameId) {
         if (hasAllFilesAccess(ctx)) {
             // Preserve existing Silent Hill 2 saves & configs in /storage/emulated/0/SilentHill2 if present
-            if (GAME_SH3.equals(gameId)) {
-            if (lowerName.contains("sh3") || lowerName.contains("hill 3") || lowerName.contains("hill3")
-                    || lowerName.contains("20622") || lowerName.contains("51434")) return 10;
-            return 0;
-        }
-        if (GAME_SH2.equals(gameId)) {
+            if (GAME_SH2.equals(gameId)) {
                 File legacySh2 = new File(LEGACY_SH2_DIR);
                 if (legacySh2.exists() && legacySh2.isDirectory() && legacySh2.canWrite()) {
                     return legacySh2;
@@ -184,11 +179,6 @@ public final class ProjectStorage {
         dirs.add(new File(COLLECTION_ROOT_DIR));
         dirs.add(new File(COLLECTION_ROOT_DIR, gameId));
         dirs.add(new File(LEGACY_COLLECTION_DIR));
-        if (GAME_SH3.equals(gameId)) {
-            if (lowerName.contains("sh3") || lowerName.contains("hill 3") || lowerName.contains("hill3")
-                    || lowerName.contains("20622") || lowerName.contains("51434")) return 10;
-            return 0;
-        }
         if (GAME_SH2.equals(gameId)) {
             dirs.add(new File(LEGACY_SH2_DIR));
         } else if (GAME_SH4.equals(gameId)) {

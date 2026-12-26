@@ -7,7 +7,11 @@ constexpr uint32_t kPage = 0x1000;
 constexpr uint32_t kUserLow = 0x00010000;
 constexpr uint32_t kUserHigh = 0x7FFE0000;
 constexpr uint32_t kContiguousBase = 0x80000000;  // guest VA = kContiguousBase | physical
+#ifdef SH_GAME_SH3_PC
+constexpr uint32_t kPhysicalSize = 128u << 20;    // 128 MB power-of-2 pool for PC D3D8 VRAM/RAM
+#else
 constexpr uint32_t kPhysicalSize = 64u << 20;
+#endif
 constexpr uint32_t kWriteCombineBase = 0xF0000000;
 constexpr uint32_t kKernelDataBase = 0x80000000;   // first physical megabyte holds kernel variables
 constexpr uint32_t kKernelDataSize = 0x00100000;

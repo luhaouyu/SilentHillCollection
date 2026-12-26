@@ -3428,7 +3428,12 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures& 
     stages.tex_h[stage] = d.height;
     const FormatInfo& fi = Format(d.format);
     info.kind = TextureKind(d);
+#ifdef SH_GAME_SH3_PC
+    // Windows PC Direct3D8 ALWAYS uses normalized [0..1] UV coordinates, even for linear surfaces!
+    info.rect = false;
+#else
     info.rect = d.linear;
+#endif
     auto tit = targets_.find(TargetMapKey(d.data, fi.depth));
     if (tit != targets_.end()) {
         // YUY2/UYVY (0x24/0x25) and 8-bit formats cannot be NV2A color render targets; if a freed render

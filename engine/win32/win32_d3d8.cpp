@@ -247,6 +247,7 @@ struct PcSurface {
     uint32_t pool = 0;
     uint32_t parent_tex_id = 0;
     uint32_t mip_level = 0;
+    bool owns_data = false;
     uint32_t refcount = 1;
 };
 
@@ -306,8 +307,38 @@ uint32_t g_device_com = 0;
 uint32_t g_bb_width = 640, g_bb_height = 480;
 uint32_t g_bb_format = D3DFMT_X8R8G8B8;
 
-// Reusable scratch buffers for DrawPrimitiveUP / DrawIndexedPrimitiveUP
-uint32_t g_up_vb_hdr = 0, g_up_vb_data = 0, g_up_vb_cap = 0;
+// Ring buffer + rotating header slots for DrawPrimitiveUP / DrawIndexedPrimitiveUP
+// (async Vulkan render thread reads vertices after Draw() returns, so each draw gets its own slice!)
+constexpr uint32_t kUpVbRingSize = 4u << 20;  // 4 MB ring
+constexpr uint32_t kUpHdrSlots = 1024u;
+uint32_t g_up_vb_data = 0;
+uint32_t g_up_vb_head = 0;
+uint32_t g_up_hdr_ring = 0;
+uint32_t g_up_hdr_idx = 0;
+
+// Deferred resource freeing (wait 4 presents so async Vulkan render thread never reads freed memory)
+uint64_t g_present_gen = 0;
+std::vector<std::pair<uint64_t, uint32_t>> g_deferred_contig;
+std::vector<std::pair<uint64_t, uint32_t>> g_deferred_sys;
+
+void QueueContigFree(uint32_t va) {
+    if (va) g_deferred_contig.emplace_back(g_present_gen + 4u, va);
+}
+void QueueSysFree(uint32_t va) {
+    if (va) g_deferred_sys.emplace_back(g_present_gen + 4u, va);
+}
+void DrainDeferredFrees() {
+    auto drain = [](std::vector<std::pair<uint64_t, uint32_t>>& q, void (*fn)(uint32_t)) {
+        size_t w = 0;
+        for (size_t i = 0; i < q.size(); ++i) {
+            if (q[i].first <= g_present_gen) fn(q[i].second);
+            else q[w++] = q[i];
+        }
+        q.resize(w);
+    };
+    drain(g_deferred_contig, mem::FreeContiguous);
+    drain(g_deferred_sys, mem::FreeSystem);
+}
 
 std::unordered_map<uint32_t, std::shared_ptr<PcSurface>> g_surfaces;
 std::unordered_map<uint32_t, std::shared_ptr<PcTexture>> g_textures;
@@ -373,14 +404,16 @@ std::shared_ptr<PcSurface> CreateSurfaceObj(uint32_t w, uint32_t h, uint32_t pc_
     }
 
     uint32_t data_va = existing_data_va;
+    bool owns_data = false;
     if (!data_va) {
         data_va = mem::AllocContiguous(std::max(bytes, 256u), 0, 0xFFFFFFFFu, 0x1000u);
         if (!data_va) return nullptr;
         std::memset(kernel::HostPtr(data_va), 0, bytes);
+        owns_data = true;
     }
 
     uint32_t hdr = mem::AllocSystem(24);
-    W32(hdr + 0, 0x000D0001u);  // surface
+    W32(hdr + 0, 0x00050001u);  // D3DCOMMON_TYPE_SURFACE (0x50000) so DescribeSurface() succeeds!
     W32(hdr + 4, mem::PhysicalFromVirtual(data_va));
     W32(hdr + 8, 0);
     if (mf.compressed) {
@@ -408,6 +441,7 @@ std::shared_ptr<PcSurface> CreateSurfaceObj(uint32_t w, uint32_t h, uint32_t pc_
     s->pool = pool;
     s->parent_tex_id = parent_tex_id;
     s->mip_level = mip_level;
+    s->owns_data = owns_data;
     s->com_va = AllocComObject(g_vt_surf8, s->id);
     g_surfaces[s->id] = s;
     return s;
@@ -735,6 +769,12 @@ WIN32_STDCALL(Surf_Release, 1) {
     std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
     if (auto s = FindSurface(a[0])) {
         if (s->refcount > 1) return --s->refcount;
+        // Standalone surface (not owned by backbuffer/depth/texture): reclaim memory safely after 4 frames
+        if (!s->parent_tex_id && s->com_va != g_backbuf_com && s->com_va != g_depth_com) {
+            if (s->owns_data && s->data_va) QueueContigFree(s->data_va);
+            if (s->hdr_va) QueueSysFree(s->hdr_va);
+            g_surfaces.erase(s->id);
+        }
         return 0;
     }
     return 0;
@@ -813,6 +853,18 @@ WIN32_STDCALL(Tex_Release, 1) {
     std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
     if (auto t = FindTexture(a[0])) {
         if (t->refcount > 1) return --t->refcount;
+        for (uint32_t sid : t->level_surf_ids) {
+            auto it = g_surfaces.find(sid);
+            if (it != g_surfaces.end()) {
+                auto& s = it->second;
+                if (s->owns_data && s->data_va && s->data_va != t->data_va) QueueContigFree(s->data_va);
+                if (s->hdr_va && s->hdr_va != t->hdr_va) QueueSysFree(s->hdr_va);
+                g_surfaces.erase(it);
+            }
+        }
+        if (t->data_va) QueueContigFree(t->data_va);
+        if (t->hdr_va) QueueSysFree(t->hdr_va);
+        g_textures.erase(t->id);
         return 0;
     }
     return 0;
@@ -974,6 +1026,9 @@ WIN32_STDCALL(Buf_Release, 1) {
     std::lock_guard<std::recursive_mutex> lk(g_d3d_lock);
     if (auto b = FindBuffer(a[0])) {
         if (b->refcount > 1) return --b->refcount;
+        if (b->data_va) QueueContigFree(b->data_va);
+        if (b->hdr_va) QueueSysFree(b->hdr_va);
+        g_buffers.erase(b->id);
         return 0;
     }
     return 0;
@@ -1088,6 +1143,8 @@ WIN32_STDCALL(Dev_Present, 5) {
             g_backend->Present(ToGpuSurface(*bb));
         }
     }
+    ++g_present_gen;
+    DrainDeferredFrees();
     app::Pace();
     return D3D_OK;
 }
@@ -1705,13 +1762,27 @@ WIN32_STDCALL(Dev_DrawIndexedPrimitive, 6) {
     return D3D_OK;
 }
 
-void EnsureUpVb(uint32_t bytes) {
-    if (bytes <= g_up_vb_cap && g_up_vb_hdr && g_up_vb_data) return;
-    g_up_vb_cap = std::max(bytes, 65536u);
-    g_up_vb_data = mem::AllocContiguous(g_up_vb_cap, 0, 0xFFFFFFFFu, 0x100u);
-    if (!g_up_vb_hdr) g_up_vb_hdr = mem::AllocSystem(16);
-    W32(g_up_vb_hdr + 0, 0x00010001u);
-    W32(g_up_vb_hdr + 4, mem::PhysicalFromVirtual(g_up_vb_data));
+void AllocUpVb(uint32_t bytes, uint32_t& out_data_va, uint32_t& out_hdr_va) {
+    if (!g_up_vb_data) {
+        g_up_vb_data = mem::AllocContiguous(kUpVbRingSize, 0, 0xFFFFFFFFu, 0x1000u);
+        g_up_vb_head = 0;
+    }
+    if (!g_up_hdr_ring) {
+        g_up_hdr_ring = mem::AllocSystem(kUpHdrSlots * 16u, 16u);
+        g_up_hdr_idx = 0;
+    }
+    uint32_t aligned = (bytes + 63u) & ~63u;
+    if (aligned > kUpVbRingSize) aligned = kUpVbRingSize;
+    if (g_up_vb_head + aligned > kUpVbRingSize) {
+        g_up_vb_head = 0;
+    }
+    out_data_va = g_up_vb_data + g_up_vb_head;
+    g_up_vb_head += aligned;
+
+    out_hdr_va = g_up_hdr_ring + (g_up_hdr_idx % kUpHdrSlots) * 16u;
+    g_up_hdr_idx++;
+    W32(out_hdr_va + 0, 0x00010001u);
+    W32(out_hdr_va + 4, mem::PhysicalFromVirtual(out_data_va));
 }
 
 WIN32_STDCALL(Dev_DrawPrimitiveUP, 5) {
@@ -1720,10 +1791,11 @@ WIN32_STDCALL(Dev_DrawPrimitiveUP, 5) {
     if (!g_backend || !prim_cnt || !vdata_va || !stride) return D3D_OK;
     uint32_t vcnt = PrimVertexCount(pc_pt, prim_cnt);
     uint32_t bytes = vcnt * stride;
-    EnsureUpVb(bytes);
-    std::memcpy(kernel::HostPtr(g_up_vb_data), kernel::HostPtr(vdata_va), bytes);
+    uint32_t dst_va = 0, hdr_va = 0;
+    AllocUpVb(bytes, dst_va, hdr_va);
+    std::memcpy(kernel::HostPtr(dst_va), kernel::HostPtr(vdata_va), bytes);
     auto saved_stream = g_state.streams[0];
-    g_state.streams[0] = {g_up_vb_hdr, stride};
+    g_state.streams[0] = {hdr_va, stride};
     g_backend->Draw(g_state, MapPcPrim(pc_pt), 0, vcnt, nullptr);
     g_state.streams[0] = saved_stream;
     g_bound_vb_com[0] = 0;
@@ -1737,11 +1809,12 @@ WIN32_STDCALL(Dev_DrawIndexedPrimitiveUP, 9) {
     if (!g_backend || !prim_cnt || !idata_va || !vdata_va || !stride) return D3D_OK;
     uint32_t icnt = PrimVertexCount(pc_pt, prim_cnt);
     uint32_t vbytes = (min_v + num_v) * stride;
-    EnsureUpVb(vbytes);
-    std::memcpy(kernel::HostPtr(g_up_vb_data), kernel::HostPtr(vdata_va), vbytes);
+    uint32_t dst_va = 0, hdr_va = 0;
+    AllocUpVb(vbytes, dst_va, hdr_va);
+    std::memcpy(kernel::HostPtr(dst_va), kernel::HostPtr(vdata_va), vbytes);
     auto saved_stream = g_state.streams[0];
     uint32_t saved_base = g_state.base_vertex;
-    g_state.streams[0] = {g_up_vb_hdr, stride};
+    g_state.streams[0] = {hdr_va, stride};
     g_state.base_vertex = 0;
     const uint8_t* idx_ptr = static_cast<const uint8_t*>(kernel::HostPtr(idata_va));
     g_backend->Draw(g_state, MapPcPrim(pc_pt), 0, icnt, idx_ptr);

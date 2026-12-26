@@ -735,13 +735,10 @@ float Flatten(const State& s, const Assembled& a, const DrawTextures& stages, bo
               uint32_t frame_w, uint32_t frame_h, float aspect, OverlayTracker& overlays) {
     const int aspect_mode = br::config::Current().aspect_mode;
     bool wide = aspect_mode != 0 && aspect > 1.38f;
-    // Match both main backbuffer (640x480) AND 4:3 offscreen screen-aspect RTs (e.g. SH4 320x240 / 512x384
-    // title glow/blur passes) so glow/blur aligns 100% with foreground text instead of doubling!
-    // Never flatten square shadow maps (1:1 aspect).
-    const float rt_aspect = h ? (float(w) / float(h)) : 0.0f;
-    const bool screen_rt = (w == frame_w && h == frame_h) ||
-                           (w >= 256 && h >= 200 && rt_aspect >= 1.25f && rt_aspect <= 1.42f);
-    if (!wide || !screen_rt || !(a.regs & 1)) return 1.0f;
+    // Only flatten main backbuffer-sized draws — NEVER flatten offscreen 320x240/512x384 post-process RTs
+    // (flattening an offscreen RT and then blitting it back onto the backbuffer doubles the horizontal shrink
+    // and produces duplicated vertical edge strips in SH4 Room 302 and narrow 0.36x splash logos!).
+    if (!wide || w != frame_w || h != frame_h || !(a.regs & 1)) return 1.0f;
     bool tex_used = ShaderSamplesTexture(s, stages);
     const bool any_rt = stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3];
     const uint32_t vs_insns = (prog && s.vs) ? uint32_t(s.vs->program.size() / 4) : 0;

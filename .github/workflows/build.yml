@@ -160,6 +160,17 @@ jobs:
             echo "SHC_PGO_MODE=OFF" >> "$GITHUB_ENV"
             echo "PGO mode: OFF"
           else
+            SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+            PROFDATA_BIN="${SDK_DIR}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata"
+            if [ -x "$PROFDATA_BIN" ] && ls ci/pgo/*.profraw.gz >/dev/null 2>&1; then
+              for gz in ci/pgo/*.profraw.gz; do
+                base_name="$(basename "$gz" .profraw.gz)"
+                gunzip -c "$gz" > "/tmp/${base_name}.profraw"
+                "$PROFDATA_BIN" merge -output="ci/pgo/${base_name}.profdata" "/tmp/${base_name}.profraw"
+                rm -f "/tmp/${base_name}.profraw"
+                echo "Merged PGO profile: ci/pgo/${base_name}.profdata ($(du -h "ci/pgo/${base_name}.profdata" | cut -f1))"
+              done
+            fi
             if ls ci/pgo/*.profdata >/dev/null 2>&1; then
               echo "SHC_PGO_MODE=USE" >> "$GITHUB_ENV"
               echo "PGO mode: USE (auto-detected ci/pgo/*.profdata)"

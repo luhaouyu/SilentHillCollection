@@ -129,19 +129,50 @@ HLE_STDCALL(D3DDevice_MakeSpace1, 1) {
 #if defined(HAS_D3DDevice_Present) && HAS_D3DDevice_Present
 namespace {
 uint8_t g_sh2_game_vblank_div = 2;
+std::chrono::steady_clock::time_point g_sh2_last_voice_tp{};
+bool g_sh2_had_voice = false;
+
+// Detect active Criware ADXT voice dialogue via SH2's voice handle (0x006AF580 -> ADXT_GetStat byte[+1]).
+// Stat 1=DECINFO, 2=PREP, 3=PLAYING, 4=DECEND. Holds a 1.0s grace tail after each spoken line so
+// multi-sentence dialogues & cutscenes never briefly jump to 60 FPS and advance subtitles ahead of audio!
+inline bool Sh2VoiceDialogueActive() {
+    bool playing = false;
+    if (mem::IsCommitted(0x006AF580u)) {
+        uint32_t adxt = R32(0x006AF580u);
+        if (adxt && mem::IsCommitted(adxt + 2u)) {
+            int8_t stat = static_cast<int8_t>(G<uint8_t>(adxt + 1u));
+            playing = (stat >= 1 && stat <= 4);
+        }
+    }
+    auto now = std::chrono::steady_clock::now();
+    if (playing) {
+        g_sh2_last_voice_tp = now;
+        g_sh2_had_voice = true;
+        return true;
+    }
+    if (g_sh2_had_voice) {
+        float elapsed = std::chrono::duration<float>(now - g_sh2_last_voice_tp).count();
+        if (elapsed < 1.0f) return true;
+        g_sh2_had_voice = false;
+    }
+    return false;
+}
+
 inline bool Sh2InFreeGameplay() {
     return mem::IsCommitted(0x00FF7F90u) &&
            mem::IsCommitted(0x00FED880u) &&
            R32(0x00FF7F90u) == 0u &&
            (R32(0x00FED7C8u) & 3u) == 0u &&
-           R32(0x00FED7C0u) != 0u;
+           R32(0x00FED7C0u) != 0u &&
+           !Sh2VoiceDialogueActive();
 }
 inline uint8_t EffectiveSh2VBlankDiv() {
+    // Always lock voiced dialogues & cutscenes to exact native 30 FPS (divider 2) so SH2's
+    // frame-counted subtitle engine stays 100% synced with spoken ADX voice tracks!
+    if (Sh2VoiceDialogueActive()) return 2u;
     uint32_t cap = br::config::Current().fps_limit;
     if (cap == 0 || cap > 30) {
-        // Unlock 30 -> 60/90 FPS ONLY during active free gameplay!
-        // During in-engine cutscenes & voiced dialogues (!Sh2InFreeGameplay()), obey SH2's native
-        // divider (2 = 30 FPS in cutscenes, 1 = 60 FPS in menus) so subtitles never outrun spoken dialogue!
+        // Unlock 30 -> 60/90 FPS ONLY during active silent free gameplay!
         if (Sh2InFreeGameplay()) return 1u;
         return g_sh2_game_vblank_div >= 1u ? g_sh2_game_vblank_div : 2u;
     }

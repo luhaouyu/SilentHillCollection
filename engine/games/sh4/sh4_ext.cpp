@@ -69,6 +69,7 @@ X86_FUNC(sub_001B2903) { ctx.eax = 0; ctx.esp += 4 + 12; }  // IDirectSoundBuffe
 // -----------------------------------------------------------------------------
 // 3. Silent Hill 4 Free OTS TPP Camera + Custom FOV + 60/90 FPS Real-Time Sync
 // -----------------------------------------------------------------------------
+X86_EXTERN_FUNC(__imp__sub_00023730);  // Native SH4 Camera::BuildFrustumPlanes(Camera* eax)
 X86_EXTERN_FUNC(__imp__sub_000F2600);  // Normal gameplay camera commit
 X86_EXTERN_FUNC(__imp__sub_001035E0);  // Native SH4 camera wall-collision pushback(out_push_vec, test_pos)
 X86_EXTERN_FUNC(__imp__sub_00157B10);  // End-of-frame swap wrapper
@@ -175,6 +176,27 @@ void UpdateSh4TickRate() {
 }
 
 }  // namespace
+
+// Widen ONLY SH4's CPU frustum culling planes in widescreen (16:9 / Fill) with generous fast-turn margin
+// so side buildings, walls, and Room 302 furniture NEVER pop out or flicker when turning quickly left/right!
+// (Projection matrix in sub_000235F0 stays at native 4:3 so Vulkan Hor+ Flatten produces zero distortion.)
+X86_FUNC(sub_00023730) {
+    uint32_t cam = ctx.eax;
+    const auto& cfg = br::config::Current();
+    if (cfg.aspect_mode != 0 && cam && mem::IsCommitted(cam + 76u)) {
+        float orig_aspect = ReadF32(cam + 72u);
+        if (std::isfinite(orig_aspect) && orig_aspect > 0.5f && orig_aspect < 4.0f) {
+            float cull_aspect = (cfg.aspect_mode == 2) ? 2.85f : 2.20f;
+            if (cull_aspect > orig_aspect) {
+                WriteF32(cam + 72u, cull_aspect);
+                __imp__sub_00023730(ctx, base);
+                WriteF32(cam + 72u, orig_aspect);
+                return;
+            }
+        }
+    }
+    __imp__sub_00023730(ctx, base);
+}
 
 // Sync SH4 frame delta-time rate on every main swap so 60/90 FPS runs at 100% real-time speed
 X86_FUNC(sub_00157B10) {

@@ -1005,8 +1005,8 @@ public final class LauncherActivity extends Activity {
 
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
-        int maxW = Math.min(dp(500), Math.round(screenW * 0.78f));
-        int maxH = Math.min(dp(320), Math.round(screenH * 0.86f));
+        int maxW = Math.min(dp(520), Math.round(screenW * 0.78f));
+        int maxH = Math.min(dp(336), Math.round(screenH * 0.88f));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(maxW, maxH, Gravity.CENTER);
         modalLayer.addView(card, lp);
         modalLayer.setVisibility(View.VISIBLE);
@@ -1035,11 +1035,11 @@ public final class LauncherActivity extends Activity {
     private void showBackgroundSheet() {
         SharedPreferences sp = getSharedPreferences(LAUNCHER_PREFS, MODE_PRIVATE);
         String type = sp.getString("type", "");
-        String activeModeLabel = "video".equals(type) ? "LOOPING VIDEO"
-                : ("image".equals(type) ? "CUSTOM IMAGE" : "DEFAULT ARTWORK");
+        String activeModeLabel = "video".equals(type) ? "VIDEO LOOP"
+                : ("image".equals(type) ? "GAMBAR KUSTOM" : "DEFAULT");
 
-        LinearLayout body = openModalCard("APPEARANCE", "Launcher Background",
-                "Customize launcher backdrop with your own wallpaper or looping MP4 video");
+        LinearLayout body = openModalCard("TAMPILAN", "Latar Belakang Launcher",
+                "Pilih gambar wallpaper atau video MP4 pendek untuk latar menu utama");
 
         // Top Visual Preview Banner
         FrameLayout previewBox = new FrameLayout(this);
@@ -1060,17 +1060,17 @@ public final class LauncherActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         View scrim = new View(this);
-        scrim.setBackgroundColor(0x66000000);
+        scrim.setBackgroundColor(0x55000000);
         previewBox.addView(scrim, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         TextView modeChip = new TextView(this);
-        modeChip.setText("●  ACTIVE: " + activeModeLabel);
-        modeChip.setTextSize(10);
+        modeChip.setText("●  AKTIF: " + activeModeLabel);
+        modeChip.setTextSize(9);
         modeChip.setLetterSpacing(0.10f);
         modeChip.setTypeface(Typeface.DEFAULT_BOLD);
         modeChip.setTextColor(Color.WHITE);
-        modeChip.setPadding(dp(10), dp(5), dp(10), dp(5));
+        modeChip.setPadding(dp(10), dp(4), dp(10), dp(4));
         modeChip.setBackground(makePillDrawable(0xCCDC2626, 0x80FCA5A5, 10));
         FrameLayout.LayoutParams mcLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
@@ -1078,27 +1078,27 @@ public final class LauncherActivity extends Activity {
         mcLp.bottomMargin = dp(10);
         previewBox.addView(modeChip, mcLp);
 
-        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(92));
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(108));
         pbLp.bottomMargin = dp(12);
         body.addView(previewBox, pbLp);
 
         // Visual Action Tiles Row
         LinearLayout actionsRow = new LinearLayout(this);
         actionsRow.setOrientation(LinearLayout.HORIZONTAL);
-        actionsRow.addView(makeActionTile("🖼", "Image", "JPG / PNG / WebP", true, v -> {
+        actionsRow.addView(makeActionTile("🖼", "Pilih Gambar", "JPG · PNG · WebP", true, v -> {
             dismissModalSheet();
             launchFilePicker("image/*", REQ_PICK_BG_IMAGE);
         }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         actionsRow.addView(makeHSpacer(8));
-        actionsRow.addView(makeActionTile("▶", "Video Loop", "MP4 / WebM (≤80MB)", true, v -> {
+        actionsRow.addView(makeActionTile("▶", "Pilih Video", "MP4 · WebM (≤80 MB)", true, v -> {
             dismissModalSheet();
             launchFilePicker("video/*", REQ_PICK_BG_VIDEO);
         }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         actionsRow.addView(makeHSpacer(8));
-        actionsRow.addView(makeActionTile("↺", "Reset", "Default Collection BG", false, v -> {
+        actionsRow.addView(makeActionTile("↺", "Reset Default", "Kembali ke bawaan", false, v -> {
             clearCustomBackground();
             dismissModalSheet();
-            Toast.makeText(this, "Background dikembalikan ke default", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Latar belakang dikembalikan ke default", Toast.LENGTH_SHORT).show();
         }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         body.addView(actionsRow);
     }
@@ -1139,8 +1139,8 @@ public final class LauncherActivity extends Activity {
 
     private void showStorageSheet() {
         boolean permOk = ProjectStorage.hasAllFilesAccess(this);
-        LinearLayout body = openModalCard("STORAGE MANAGER", "Game Files & ISO Paths",
-                "Put your game ISOs in the folder below — auto-detected immediately");
+        LinearLayout body = openModalCard("PENYIMPANAN", "Lokasi File Game (ISO)",
+                "Letakkan file ISO game di folder utama berikut agar terdeteksi otomatis");
 
         // Folder Path & Permission Card
         LinearLayout pathCard = new LinearLayout(this);
@@ -1153,7 +1153,7 @@ public final class LauncherActivity extends Activity {
         pCol.setOrientation(LinearLayout.VERTICAL);
 
         TextView pLabel = new TextView(this);
-        pLabel.setText(permOk ? "●  STORAGE ACCESS GRANTED" : "●  STORAGE PERMISSION REQUIRED");
+        pLabel.setText(permOk ? "●  AKSES PENYIMPANAN AKTIF" : "●  IZIN PENYIMPANAN DIPERLUKAN");
         pLabel.setTextSize(9);
         pLabel.setLetterSpacing(0.10f);
         pLabel.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1162,7 +1162,7 @@ public final class LauncherActivity extends Activity {
 
         TextView pVal = new TextView(this);
         pVal.setText(ProjectStorage.COLLECTION_ROOT_DIR + "/");
-        pVal.setTextSize(11);
+        pVal.setTextSize(10);
         pVal.setTypeface(Typeface.MONOSPACE);
         pVal.setTextColor(Color.WHITE);
         pCol.addView(pVal);
@@ -1170,7 +1170,7 @@ public final class LauncherActivity extends Activity {
 
         if (!permOk) {
             TextView grantBtn = new TextView(this);
-            grantBtn.setText("GRANT");
+            grantBtn.setText("IZINKAN");
             grantBtn.setTextSize(10);
             grantBtn.setTypeface(Typeface.DEFAULT_BOLD);
             grantBtn.setTextColor(Color.WHITE);
@@ -1207,7 +1207,7 @@ public final class LauncherActivity extends Activity {
                     outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(6));
                 }
             });
-            LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(dp(34), dp(42));
+            LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(dp(34), dp(44));
             mLp.rightMargin = dp(10);
             row.addView(mini, mLp);
 
@@ -1222,8 +1222,8 @@ public final class LauncherActivity extends Activity {
             info.addView(gt);
 
             TextView gd = new TextView(this);
-            gd.setText(iso != null ? (iso.getName() + "  (" + formatGb(iso.length()) + ")")
-                    : ("Not found · Drop ISO into /SilentHillCollection/"));
+            gd.setText(iso != null ? (iso.getName() + "  ·  " + formatGb(iso.length()))
+                    : ("Belum ditemukan · Salin ISO ke /SilentHillCollection/"));
             gd.setTextSize(9);
             gd.setTypeface(Typeface.MONOSPACE);
             gd.setTextColor(iso != null ? 0xFF86EFAC : 0xFFA1A1AA);
@@ -1234,7 +1234,7 @@ public final class LauncherActivity extends Activity {
             row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             TextView pill = new TextView(this);
-            pill.setText(iso != null ? "READY" : "MISSING");
+            pill.setText(iso != null ? "SIAP" : "KOSONG");
             pill.setTextSize(9);
             pill.setTypeface(Typeface.DEFAULT_BOLD);
             pill.setTextColor(iso != null ? 0xFF86EFAC : 0xFFFCA5A5);
@@ -1251,9 +1251,9 @@ public final class LauncherActivity extends Activity {
 
         // Bottom Rescan CTA
         TextView rescan = new TextView(this);
-        rescan.setText("↻   RESCAN STORAGE");
+        rescan.setText("↻   PINDAI ULANG PENYIMPANAN");
         rescan.setTextSize(11);
-        rescan.setLetterSpacing(0.12f);
+        rescan.setLetterSpacing(0.10f);
         rescan.setTypeface(Typeface.DEFAULT_BOLD);
         rescan.setTextColor(Color.WHITE);
         rescan.setGravity(Gravity.CENTER);
@@ -1263,7 +1263,7 @@ public final class LauncherActivity extends Activity {
             refreshIsoStatuses();
             updateSelectedViews();
             showStorageSheet();
-            Toast.makeText(this, "Storage rescanned", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Penyimpanan dipindai ulang", Toast.LENGTH_SHORT).show();
         });
         LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1272,18 +1272,18 @@ public final class LauncherActivity extends Activity {
     }
 
     private void showInfoSheet() {
-        LinearLayout body = openModalCard("ABOUT COLLECTION", "Silent Hill Collection",
-                "Native ARM64 Static Recompilation Engine · Vulkan 1.1+ · Isolated Processes");
+        LinearLayout body = openModalCard("TENTANG APLIKASI", "Silent Hill Collection",
+                "Porting Native ARM64 Android · Vulkan 1.1+ · 3 Game dalam 1 Aplikasi");
 
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.HORIZONTAL);
-        grid.addView(makeInfoTile("SH2", "Xbox XDK 3925", "50–60 FPS · OTS TPP"),
+        grid.addView(makeInfoTile("SH 2", "Restless Dreams", "60 FPS · Free OTS TPP"),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         grid.addView(makeHSpacer(8));
-        grid.addView(makeInfoTile("SH3", "PS2 SLUS-20622", "544 VU1 + IOP AOT"),
+        grid.addView(makeInfoTile("SH 3", "Heather's Nightmare", "Native Recomp · Vulkan"),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         grid.addView(makeHSpacer(8));
-        grid.addView(makeInfoTile("SH4", "Xbox XDK 5849", "50–60 FPS · Room 302"),
+        grid.addView(makeInfoTile("SH 4", "The Room", "60 FPS · Room 302 Look"),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1296,10 +1296,10 @@ public final class LauncherActivity extends Activity {
         featCard.setBackground(makePillDrawable(0xB80E1118, 0x2EFFFFFF, 12));
 
         String[] feats = new String[] {
-                "✦  Dual Launcher Modes: 3D Reflection Carousel & Vertical Banner List",
-                "✦  AAA Mobile Per-Game Touch Controls + Full Physical Gamepad Support",
-                "✦  Vulkan 1.1+ Pipeline Cache, Hybrid Frame Pacer & Clang PGO Ready",
-                "✦  Custom Wallpaper / Looping MP4 Background & Isolated Per-Game Saves"
+                "✦  2 Mode Launcher: Carousel 3D & Daftar Banner Vertikal",
+                "✦  Kontrol Layar Khusus Tiap Game + Dukungan Penuh Gamepad",
+                "✦  Mesin Native ARM64 Vulkan + Optimasi PGO & Frame Pacing Halus",
+                "✦  Latar Belakang Gambar/Video Kustom & Save Data Terpisah per Game"
         };
         for (String line : feats) {
             TextView tv = new TextView(this);
